@@ -16,7 +16,21 @@ use std::fs;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 
+// The recipe registry's schema check is shared with the executable: the same
+// file is compiled here (so a malformed recipe fails `cargo build`) and into
+// the app (so the registry reports identical messages at runtime).
+#[path = "src/json.rs"]
+#[allow(dead_code)]
+mod json;
+#[path = "src/recipe_schema.rs"]
+#[allow(dead_code)]
+mod recipe_schema;
+
 fn main() {
+    // Recipe validation comes first: it must run even when windres is absent,
+    // because a broken registry is never an acceptable build.
+    check_recipes();
+
     println!("cargo:rerun-if-changed=assets/app.rc");
     println!("cargo:rerun-if-changed=assets/app.ico");
     println!("cargo:rerun-if-changed=assets/app.manifest");
@@ -61,6 +75,48 @@ fn main() {
         }
         Ok(status) => println!("cargo:warning=windres failed with {status}"),
         Err(error) => println!("cargo:warning=unable to run windres: {error}"),
+    }
+}
+
+/// `assets/recipes/*.json` is the source of truth for every Convert tile
+/// (§3.1). The directory is watched, and a schema violation stops the build
+/// with every problem listed, not just the first.
+fn check_recipes() {
+    let dir = Path::new(env!("CARGO_MANIFEST_DIR")).join("assets/recipes");
+    println!("cargo:rerun-if-changed={}", dir.display());
+    let mut files: Vec<(String, String)> = Vec::new();
+    match fs::read_dir(&dir) {
+        Ok(entries) => {
+            for entry in entries.flatten() {
+                let path = entry.path();
+                if path.extension().and_then(|ext| ext.to_str()) != Some("json") {
+                    continue;
+                }
+                let name = path
+                    .file_name()
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_else(|| path.display().to_string());
+                let text = fs::read_to_string(&path)
+                    .unwrap_or_else(|error| panic!("could not read {}: {error}", path.display()));
+                files.push((name, text));
+            }
+        }
+        Err(error) => panic!("could not read {}: {error}", dir.display()),
+    }
+    files.sort();
+    if files.is_empty() {
+        panic!(
+            "no recipe files found in {}; the Convert card would ship empty",
+            dir.display()
+        );
+    }
+    let errors = recipe_schema::validate_set(&files);
+    if !errors.is_empty() {
+        panic!(
+            "recipe registry is invalid ({} problem(s)):\n  {}",
+            errors.len(),
+            errors.join("\n  ")
+        );
     }
 }
 

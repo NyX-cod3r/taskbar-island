@@ -19,6 +19,13 @@ mod icons;
 mod json;
 mod log;
 mod offline;
+// §3.1 recipe registry + build-time schema: the non-UI Convert layer. The
+// queue consumes it today; the Convert UI lands after the design hand-off,
+// so until then nothing outside tests calls into it.
+#[allow(dead_code)]
+mod recipe;
+#[allow(dead_code)]
+mod recipe_schema;
 mod render;
 mod settings;
 mod state;

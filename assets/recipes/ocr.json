@@ -1,0 +1,152 @@
+[
+  {
+    "id": "ocr.image.to.txt",
+    "title": "Text",
+    "icon": "text",
+    "group": "quick",
+    "category": "ocr",
+    "accepts": ["image"],
+    "input_exts": ["png", "jpg", "jpeg", "webp", "bmp", "tiff"],
+    "output_ext": "txt",
+    "engine": [{ "id": "tesseract", "score": 100, "requires": ["any-language"] }],
+    "options": [
+      { "name": "languages", "type": "language_multi", "label": "Languages", "default": [], "join": "+" },
+      {
+        "name": "psm",
+        "type": "segmented",
+        "label": "Layout",
+        "values": ["auto", "block", "sparse"],
+        "labels": ["Auto", "Block", "Sparse"],
+        "default": "auto",
+        "map": { "auto": "3", "block": "6", "sparse": "11" }
+      }
+    ],
+    "steps": [
+      [{ "engine": "tesseract", "argv": ["{in}", "{out_stem}", "-l", "{languages}", "--psm", "{psm}", "txt"] }]
+    ],
+    "estimate": "1-3 s per page",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "§3.4: languages come only from tesseract --list-langs (language_multi), PSM presets are tesseract's documented page-segmentation modes."
+  },
+  {
+    "id": "ocr.image.to.searchable-pdf",
+    "title": "Searchable PDF",
+    "icon": "pdf",
+    "group": "quick",
+    "category": "ocr",
+    "accepts": ["image"],
+    "input_exts": ["png", "jpg", "jpeg", "webp", "bmp", "tiff"],
+    "output_ext": "pdf",
+    "engine": [{ "id": "tesseract", "score": 100, "requires": ["any-language"] }],
+    "options": [
+      { "name": "languages", "type": "language_multi", "label": "Languages", "default": [], "join": "+" },
+      {
+        "name": "psm",
+        "type": "segmented",
+        "label": "Layout",
+        "values": ["auto", "block", "sparse"],
+        "labels": ["Auto", "Block", "Sparse"],
+        "default": "auto",
+        "map": { "auto": "3", "block": "6", "sparse": "11" }
+      }
+    ],
+    "steps": [
+      [{ "engine": "tesseract", "argv": ["{in}", "{out_stem}", "-l", "{languages}", "--psm", "{psm}", "pdf"] }]
+    ],
+    "estimate": "1-3 s per page",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "§3.4 OCR→searchable PDF: tesseract's pdf renderer writes {out_stem}.pdf with an invisible text layer over the image."
+  },
+  {
+    "id": "ocr.image.to.hocr",
+    "title": "hOCR",
+    "icon": "text",
+    "group": "more",
+    "category": "ocr",
+    "accepts": ["image"],
+    "input_exts": ["png", "jpg", "jpeg", "webp", "bmp", "tiff"],
+    "output_ext": "hocr",
+    "engine": [{ "id": "tesseract", "score": 100, "requires": ["any-language"] }],
+    "options": [
+      { "name": "languages", "type": "language_multi", "label": "Languages", "default": [], "join": "+" },
+      {
+        "name": "psm",
+        "type": "segmented",
+        "label": "Layout",
+        "values": ["auto", "block", "sparse"],
+        "labels": ["Auto", "Block", "Sparse"],
+        "default": "auto",
+        "map": { "auto": "3", "block": "6", "sparse": "11" }
+      }
+    ],
+    "steps": [
+      [{ "engine": "tesseract", "argv": ["{in}", "{out_stem}", "-l", "{languages}", "--psm", "{psm}", "hocr"] }]
+    ],
+    "estimate": "1-3 s per page",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "§3.4: tesseract's hOCR renderer."
+  },
+  {
+    "id": "ocr.image.to.tsv",
+    "title": "TSV",
+    "icon": "text",
+    "group": "more",
+    "category": "ocr",
+    "accepts": ["image"],
+    "input_exts": ["png", "jpg", "jpeg", "webp", "bmp", "tiff"],
+    "output_ext": "tsv",
+    "engine": [{ "id": "tesseract", "score": 100, "requires": ["any-language"] }],
+    "options": [
+      { "name": "languages", "type": "language_multi", "label": "Languages", "default": [], "join": "+" },
+      {
+        "name": "psm",
+        "type": "segmented",
+        "label": "Layout",
+        "values": ["auto", "block", "sparse"],
+        "labels": ["Auto", "Block", "Sparse"],
+        "default": "auto",
+        "map": { "auto": "3", "block": "6", "sparse": "11" }
+      }
+    ],
+    "steps": [
+      [{ "engine": "tesseract", "argv": ["{in}", "{out_stem}", "-l", "{languages}", "--psm", "{psm}", "tsv"] }]
+    ],
+    "estimate": "1-3 s per page",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "§3.4: tesseract's TSV renderer (word/line boxes and confidences)."
+  },
+  {
+    "id": "ocr.image.to.alto",
+    "title": "ALTO XML",
+    "icon": "text",
+    "group": "more",
+    "category": "ocr",
+    "accepts": ["image"],
+    "input_exts": ["png", "jpg", "jpeg", "webp", "bmp", "tiff"],
+    "output_ext": "xml",
+    "engine": [{ "id": "tesseract", "score": 100, "requires": ["any-language"] }],
+    "options": [
+      { "name": "languages", "type": "language_multi", "label": "Languages", "default": [], "join": "+" },
+      {
+        "name": "psm",
+        "type": "segmented",
+        "label": "Layout",
+        "values": ["auto", "block", "sparse"],
+        "labels": ["Auto", "Block", "Sparse"],
+        "default": "auto",
+        "map": { "auto": "3", "block": "6", "sparse": "11" }
+      }
+    ],
+    "steps": [
+      [{ "engine": "tesseract", "argv": ["{in}", "{out_stem}", "-l", "{languages}", "--psm", "{psm}", "alto"] }]
+    ],
+    "estimate": "1-3 s per page",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "§3.4: tesseract's ALTO XML renderer."
+  }
+]

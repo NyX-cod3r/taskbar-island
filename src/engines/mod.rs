@@ -398,6 +398,14 @@ pub struct EngineCapabilities {
     pub documents_in: Vec<DocumentFormat>,
     pub documents_out: Vec<DocumentFormat>,
     pub ocr_languages: Vec<String>,
+    /// Every encoder name the build reports (`-encoders`), sorted. Recipes
+    /// name these in `requires`, so a missing codec hides its recipe instead
+    /// of failing at run time (§3.1).
+    pub encoders: Vec<String>,
+    /// Hardware encoders that passed the 64×64 test encode (`h264`, `hevc`).
+    /// A build can list NVENC/QSV/AMF without a usable device, so the list
+    /// alone is not proof; the GPU toggle is only offered when this passes.
+    pub hw_encoders: Vec<String>,
 }
 
 impl EngineCapabilities {
@@ -427,6 +435,18 @@ impl EngineCapabilities {
 
     pub fn can_ocr(&self) -> bool {
         !self.ocr_languages.is_empty()
+    }
+
+    /// Whether the probed build reports this encoder by name (`libx264`,
+    /// `h264_nvenc`, …). Used by the recipe registry's `requires`.
+    pub fn has_encoder(&self, name: &str) -> bool {
+        self.encoders.iter().any(|encoder| encoder == name)
+    }
+
+    /// Whether a hardware encoder for this codec (`h264`, `hevc`) actually
+    /// produced a frame in the probe's test encode.
+    pub fn has_hw_encoder(&self, codec: &str) -> bool {
+        self.hw_encoders.iter().any(|name| name == codec)
     }
 }
 
@@ -648,6 +668,7 @@ pub struct EngineSet {
     capabilities: CapabilityTable,
     locations: [Option<PathBuf>; 8],
     fingerprints: [Option<probe::Fingerprint>; 8],
+    cache: probe::ProbeCache,
 }
 
 impl EngineSet {
@@ -658,6 +679,7 @@ impl EngineSet {
             capabilities: CapabilityTable::default(),
             locations: std::array::from_fn(|_| None),
             fingerprints: std::array::from_fn(|_| None),
+            cache: probe::ProbeCache::load(),
         };
         set.refresh();
         set
@@ -717,12 +739,25 @@ impl EngineSet {
             self.locations[index] = location.clone();
             self.fingerprints[index] = fingerprint;
             let capabilities = match &location {
-                Some(exe) => probe::probe_external(id, exe).unwrap_or_default(),
+                Some(exe) => {
+                    // §3.1: reuse the cached matrix when the executable is
+                    // byte-for-byte the same file the probe saw last time.
+                    let cached = fingerprint.and_then(|print| self.cache.get(id, exe, print));
+                    match cached {
+                        Some(capabilities) => capabilities,
+                        None => probe::probe_external(id, exe).unwrap_or_default(),
+                    }
+                }
                 None => EngineCapabilities::default(),
             };
+            if let (Some(exe), Some(print)) = (&location, fingerprint) {
+                self.cache.put(id, exe.clone(), print, &capabilities);
+            }
             self.capabilities.set(id, capabilities);
             rebuilt = true;
         }
+
+        self.cache.save();
 
         if rebuilt {
             let paths = self.paths();

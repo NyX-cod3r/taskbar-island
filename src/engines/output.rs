@@ -273,8 +273,10 @@ pub struct Workspace {
 
 impl Workspace {
     pub fn new() -> Result<Self, EngineError> {
-        let dir = std::env::temp_dir().join(format!(
-            "taskbar-island-engine-{}-{}",
+        // Per-user application data, not the system temp folder: the same
+        // folder the probe and settings use, with the user's own ACL.
+        let dir = crate::settings::data_dir().join("work").join(format!(
+            "job-{}-{}",
             std::process::id(),
             WORKSPACE_COUNTER.fetch_add(1, Ordering::Relaxed)
         ));

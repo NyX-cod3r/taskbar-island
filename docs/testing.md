@@ -1,13 +1,72 @@
 # Testing
 
 What is tested in this repository, what is skipped, and why. The current gate
-evidence was produced on branch `v0.12.0` (tag pending) on 2026-11-28 (the
-v0.11 gates ran on 2026-11-19/22, the v0.10 gates on 2026-11-16 and the v0.9
-gates on 2026-11-15); the quoted v0.8.0 logs were rescued from the scratch
-logs at the workspace root before those were deleted by the v0.9 cleanup
-(`docs/cleanup-plan.md`).
+evidence was produced on branch `v0.13.0` on 2026-12-01 (the v0.12.0 gates ran
+on 2026-11-28 with tag `v0.12.0`, the v0.11 gates on 2026-11-19/22, the v0.10
+gates on 2026-11-16 and the v0.9 gates on 2026-11-15); the quoted v0.8.0 logs
+were rescued from the scratch logs at the workspace root before those were
+deleted by the v0.9 cleanup (`docs/cleanup-plan.md`).
 
-## Rust gates (current, v0.12)
+## Rust gates (current, v0.13)
+
+Branch `v0.13.0` — the Convert rebuild's non-UI layer (recipe registry,
+capability probe, detection, job queue) — evidence from 2026-12-01:
+
+| Gate | Command | Result (2026-12-01) |
+| --- | --- | --- |
+| Unit/integration tests | `cargo test` | **379 passed, 0 failed, 2 ignored** |
+| Clippy | `cargo clippy --all-targets -- -D warnings` | Clean, no diagnostics |
+| Format | `cargo fmt --all` (then `--check`) | Clean, no diffs |
+| Release build | `tools\build.ps1 -Mode Installer` | Green, manifest gate passed (`exactly one <assembly> root including <msix>`), `dist\TaskbarIsland-Setup.exe` for 0.13.0 |
+| Installer gate | `powershell -File tools\tests\install-smoke.ps1` | **8 checked, 0 failed** (stop → install → exe/version → byte-match against `target\release` → launch → pill/tray windows → single-instance) |
+| Recipe schema | `build.rs` → `check_recipes()` before windres | every `assets/recipes/*.json` validated at build time; a malformed recipe fails `cargo build` |
+| Ignored tests | `convert::jobs::live_external_engines_convert_real_files` (needs live engines), `engines::probe::tests::probe_timing_reports_warm_and_cold_loads` (perf evidence: `cargo test probe_timing -- --ignored --nocapture`) | run by hand |
+
+### §4 coverage of the Convert layer (v0.13)
+
+| §4 requirement | Test | Result |
+| --- | --- | --- |
+| Golden corpus (<1 MB, own/public domain) | `tests/corpus/` (14 files) + `convert::golden` rows | rows run, or print `SKIP` when the engine is absent (PDF/OCR rows skip here — no poppler/qpdf/gs/soffice, tesseract has 0 languages) |
+| Every recipe builds argv from defaults | `recipe::tests::every_recipe_builds_argv_with_defaults` | pass — 73 recipes, no `{placeholder}` survives |
+| Once per non-default option value | `recipe::tests::every_non_default_option_value_builds_clean_argv` | pass — 57 overrides (the password has no argv form by design) |
+| Catalog command-line match | `recipe::tests::catalog_entries_match_the_command_catalog` | pass — the 2 catalog ids match `command-catalog.json` token for token |
+| Awkward paths (leading dash, spaces, `&`, `%`, Unicode, >260 chars) | `recipe::tests::awkward_paths_stay_single_argv_items` | pass — each stays exactly one argv item |
+| Compress-to-size within 5 % (8/25/50 MB) | `queue::tests::compress_to_size_lands_within_five_percent` (real two-pass through the queue) | pass — **−2.0 % / −2.7 % / −3.0 %** |
+| Queue end-to-end with a real engine | `queue::tests::image_to_png_runs_end_to_end_when_ffmpeg_is_installed` | pass |
+| Cancel mid-run leaves nothing behind | `queue::tests::cancel_mid_run_leaves_the_destination_untouched` (cancels at ≥10 % progress) | pass — destination empty, row `Cancelled`. **Found and fixed a bug**: a cancel landing during the ffprobe duration probe reported `Failed: "The video's duration couldn't be read…"`. |
+| Heavy/light slots (1 heavy, ≤3 light, `Parallel jobs` 1–4) | `queue::tests::heavy_jobs_never_run_together_and_light_stop_at_three` | pass |
+| Never overwrite (`name (1).ext`) | `queue::tests::delivery_never_overwrites` | pass |
+| Missing engine hides the recipe (never disables) | `recipe::tests::recipes_hide_when_the_engine_is_missing` | pass |
+| Folder drop: recursive, sorted, 500-file cap, reparse skip | `detect::tests::folder_drops_expand_recursively_and_stop_at_the_cap` | pass |
+| Same-kind batch vs mixed side-by-side groups | `detect::tests::same_kind_drops_form_one_batch_and_mixed_drops_group` | pass |
+| GPU toggle only when the probe passed | `recipe::tests::gpu_toggle_is_conditional_and_capability_gated` + `queue::tests::gpu_falls_back_when_the_probe_loses_the_encoder` | pass — data gate (`enable_if`) plus a queue-side fallback to software |
+| Presets / provenance / justifications | `recipe::tests::presets_apply_over_current_values`, `own_recipes_carry_a_justification` | pass |
+| Recipe data <300 KB (§3.7) | `recipe::tests::recipe_data_fits_the_budget` | pass — **57.6 KB** |
+| Probe budget (§3.7) | `engines::probe::tests::probe_timing_reports_warm_and_cold_loads` | warm **8.4 ms**; cold **4.10 s** — deviation, see below |
+| Build-time schema | `build.rs` (runs on every build) | pass |
+
+### Not tested this pass (v0.13)
+
+- **Cancel at 50 %/90 % and exit-while-converting** need the Convert card to
+  drive them; the 10 % point is covered and the cancel APIs are unit-tested.
+  Exit-while-converting is not exercised at all.
+- **20 jobs → RAM back to baseline** needs the UI to enqueue 20 jobs; the
+  queue keeps at most 20 finished rows by design, but the RSS cycle was not
+  measured.
+- **DPI 100/125/150 % × light/dark, top/bottom taskbar, fullscreen, Explorer
+  restart, TranslucentTB** were not re-run: v0.13 changes no UI code (the diff
+  touches no `view`/`render`/`window`/`anchor`/`design` file). The matrix rides
+  along with the Convert UI slice.
+- **Cold probe 4.10 s vs the <2 s budget** (§3.7): the mandated 64×64 HW
+  test-encode (4 s per-attempt cap) dominates a cold cache. Warm probes — every
+  launch after the first — are 8.4 ms. Owner decision recorded in
+  `docs/shelf-build-notes.md` §7.
+- **OCR/PDF golden rows** skip on this machine (engines absent) — by design.
+- Inherited from v0.9–v0.12: a real Phone Link call, device plug/unplug churn,
+  clean-VM install, SignPath flow, Explorer drag-out, human-eye card checks,
+  the DPI matrix, a 60-minute soak re-run.
+
+## Rust gates (v0.12)
 
 | Gate | Command | Result (2026-11-28) |
 | --- | --- | --- |

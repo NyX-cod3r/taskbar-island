@@ -20,6 +20,21 @@
   part of the signed core installer. Core functionality (the pill, clipboard
   history, shelf, calls) runs without any engine.
 
+## Reference project (not shipped)
+
+| Item | Version | License | Source | Relationship to this codebase |
+| --- | --- | --- | --- | --- |
+| Filee (reference project for behaviour study) | studied 2026-11 | **MIT** | <https://github.com/KnifeLemon/Filee> | **No code copied.** Behaviour, command lines, option lists and engine discovery were studied from notes and reimplemented from scratch in `src/convert/`, `src/engines/` and `assets/recipes/`. |
+
+Filee is MIT-licensed; TaskbarIsland is GPL-3.0, so there is no copyleft
+conflict — MIT permits this reuse, but the licence requires that the copyright
+notice and permission notice be reproduced. This entry is that notice. Any file
+in this repository whose approach derives from Filee carries a comment saying so
+at the top. The MIT text is at <https://github.com/KnifeLemon/Filee/blob/main/LICENSE>
+and is reproduced in `docs/shelf-research/` for the record.
+
+## Engines (converters pack)
+
 TaskbarIsland launches the programs below as **separate local processes** (argv
 arrays, no shell). They are not linked into `taskbar-island.exe`, not modified,
 and never make a network connection on the app's behalf. Each is distributed

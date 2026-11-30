@@ -61,6 +61,8 @@ pub struct Settings {
     pub timer_minutes: u32,
     /// §4: how the pill relates to the taskbar. Remembered across restarts.
     pub taskbar_mode: TaskbarMode,
+    /// §3.5 `Parallel jobs` (1–4). Heavy conversions stay at one at a time.
+    pub parallel_jobs: u8,
 }
 
 /// §4 `Taskbar mode`: whether the pill is a `WS_CHILD` of `Shell_TrayWnd`
@@ -141,6 +143,7 @@ impl Default for Settings {
             clipboard_paused: false,
             timer_minutes: design::TIMER_DEFAULT_MINUTES,
             taskbar_mode: TaskbarMode::Auto,
+            parallel_jobs: 2,
         }
     }
 }
@@ -169,6 +172,9 @@ impl Settings {
         }
         if let Some(v) = json.get("timerMinutes").and_then(Json::as_i32) {
             settings.timer_minutes = design::clamp_minutes(v as i64);
+        }
+        if let Some(v) = json.get("parallelJobs").and_then(Json::as_i32) {
+            settings.parallel_jobs = v.clamp(1, 4) as u8;
         }
         // §4: an unknown or absent value keeps Auto, which is the only mode
         // that can fall back on its own.
@@ -234,6 +240,10 @@ impl Settings {
             (
                 "taskbarMode".into(),
                 Json::Str(self.taskbar_mode.key().into()),
+            ),
+            (
+                "parallelJobs".into(),
+                Json::Num(self.parallel_jobs.clamp(1, 4) as f64),
             ),
         ]);
         let _ = std::fs::write(path, json::to_string_pretty(&doc));

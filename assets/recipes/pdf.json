@@ -1,0 +1,297 @@
+[
+  {
+    "id": "pdf.compress",
+    "title": "Compress",
+    "icon": "compress",
+    "group": "quick",
+    "category": "pdf",
+    "accepts": ["pdf"],
+    "input_exts": ["pdf"],
+    "output_ext": "pdf",
+    "engine": [{ "id": "ghostscript", "score": 100, "requires": [] }],
+    "options": [
+      {
+        "name": "quality",
+        "type": "segmented",
+        "label": "Quality",
+        "values": ["screen", "ebook", "printer", "prepress"],
+        "labels": ["Smallest", "Balanced", "Print", "Archive"],
+        "default": "ebook",
+        "map": { "screen": "/screen", "ebook": "/ebook", "printer": "/printer", "prepress": "/prepress" }
+      }
+    ],
+    "steps": [
+      [
+        {
+          "engine": "ghostscript",
+          "argv": ["-sDEVICE=pdfwrite", "-dCompatibilityLevel=1.7", "-dPDFSETTINGS={quality}", "-dNOPAUSE", "-dQUIET", "-dBATCH", "-sOutputFile={out}", "{in}"]
+        }
+      ]
+    ],
+    "estimate": "1-5 s",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "capability-matrix.md PDF: Ghostscript's -dPDFSETTINGS presets are its documented compression ladder (/screen /ebook /printer /prepress)."
+  },
+  {
+    "id": "pdf.merge",
+    "title": "Merge",
+    "icon": "plus",
+    "group": "quick",
+    "category": "pdf",
+    "accepts": ["pdf"],
+    "input_exts": ["pdf"],
+    "output_ext": "pdf",
+    "engine": [{ "id": "qpdf", "score": 100, "requires": [] }],
+    "options": [],
+    "steps": [
+      [{ "engine": "qpdf", "argv": ["--empty", "--pages", "{inputs}", "--", "{out}"] }]
+    ],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "capability-matrix.md PDF: qpdf --empty --pages is its documented merge form; {inputs} expands to one argv item per selected PDF."
+  },
+  {
+    "id": "pdf.extract.page",
+    "title": "Extract page",
+    "icon": "pdf",
+    "group": "quick",
+    "category": "pdf",
+    "accepts": ["pdf"],
+    "input_exts": ["pdf"],
+    "output_ext": "pdf",
+    "engine": [{ "id": "qpdf", "score": 100, "requires": [] }],
+    "options": [
+      { "name": "page", "type": "stepper", "label": "Page", "min": 1, "max": 10000, "default": 1 }
+    ],
+    "steps": [
+      [{ "engine": "qpdf", "argv": ["--empty", "--pages", "{in}", "{page}", "--", "{out}"] }]
+    ],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "capability-matrix.md PDF: qpdf page-range syntax (--pages file page --)."
+  },
+  {
+    "id": "pdf.separate.page",
+    "title": "Separate page",
+    "icon": "pdf",
+    "group": "more",
+    "category": "pdf",
+    "accepts": ["pdf"],
+    "input_exts": ["pdf"],
+    "output_ext": "pdf",
+    "engine": [{ "id": "poppler", "score": 100, "requires": [] }],
+    "options": [
+      { "name": "page", "type": "stepper", "label": "Page", "min": 1, "max": 10000, "default": 1 }
+    ],
+    "steps": [
+      [{ "engine": "poppler", "argv": ["-f", "{page}", "-l", "{page}", "{in}", "{out}"] }]
+    ],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "capability-matrix.md PDF: pdfseparate -f/-l writes exactly one page to the given file."
+  },
+  {
+    "id": "pdf.rotate",
+    "title": "Rotate",
+    "icon": "rotate",
+    "group": "quick",
+    "category": "pdf",
+    "accepts": ["pdf"],
+    "input_exts": ["pdf"],
+    "output_ext": "pdf",
+    "engine": [{ "id": "qpdf", "score": 100, "requires": [] }],
+    "options": [
+      {
+        "name": "angle",
+        "type": "segmented",
+        "label": "Angle",
+        "values": ["90", "180", "270"],
+        "labels": ["90°", "180°", "270°"],
+        "default": "90"
+      }
+    ],
+    "steps": [
+      [{ "engine": "qpdf", "argv": ["--rotate={angle}", "{in}", "{out}"] }]
+    ],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "capability-matrix.md PDF: qpdf --rotate=+90 (a bare angle applies to every page)."
+  },
+  {
+    "id": "pdf.decrypt",
+    "title": "Unlock",
+    "icon": "lock",
+    "group": "more",
+    "category": "pdf",
+    "accepts": ["pdf"],
+    "input_exts": ["pdf"],
+    "output_ext": "pdf",
+    "engine": [{ "id": "qpdf", "score": 100, "requires": [] }],
+    "options": [
+      { "name": "password", "type": "password", "label": "Password", "default": "" }
+    ],
+    "steps": [
+      [{ "engine": "qpdf", "argv": ["--password-file={password_file}", "--decrypt", "{in}", "{out}"] }]
+    ],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "capability-matrix.md PDF: qpdf --decrypt. §3.8: the secret reaches qpdf through --password-file, never argv."
+  },
+  {
+    "id": "pdf.repair",
+    "title": "Repair",
+    "icon": "pdf",
+    "group": "more",
+    "category": "pdf",
+    "accepts": ["pdf"],
+    "input_exts": ["pdf"],
+    "output_ext": "pdf",
+    "engine": [{ "id": "qpdf", "score": 100, "requires": [] }],
+    "options": [],
+    "steps": [
+      [{ "engine": "qpdf", "argv": ["{in}", "{out}"] }]
+    ],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "capability-matrix.md PDF: a plain qpdf read/write rewrites the file and repairs recoverable damage."
+  },
+  {
+    "id": "pdf.linearize",
+    "title": "Linearize",
+    "icon": "pdf",
+    "group": "more",
+    "category": "pdf",
+    "accepts": ["pdf"],
+    "input_exts": ["pdf"],
+    "output_ext": "pdf",
+    "engine": [{ "id": "qpdf", "score": 100, "requires": [] }],
+    "options": [],
+    "steps": [
+      [{ "engine": "qpdf", "argv": ["--linearize", "{in}", "{out}"] }]
+    ],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "capability-matrix.md PDF: qpdf --linearize is its documented web-optimization flag."
+  },
+  {
+    "id": "pdf.to.txt",
+    "title": "Text",
+    "icon": "text",
+    "group": "quick",
+    "category": "pdf",
+    "accepts": ["pdf"],
+    "input_exts": ["pdf"],
+    "output_ext": "txt",
+    "engine": [{ "id": "poppler", "score": 100, "requires": [] }],
+    "options": [],
+    "steps": [
+      [{ "engine": "poppler", "argv": ["-layout", "{in}", "{out}"] }]
+    ],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "capability-matrix.md PDF: pdftotext -layout keeps the visual line order."
+  },
+  {
+    "id": "pdf.page.to.png",
+    "title": "Page PNG",
+    "icon": "image",
+    "group": "more",
+    "category": "pdf",
+    "accepts": ["pdf"],
+    "input_exts": ["pdf"],
+    "output_ext": "png",
+    "engine": [{ "id": "poppler", "score": 100, "requires": [] }],
+    "options": [
+      { "name": "page", "type": "stepper", "label": "Page", "min": 1, "max": 10000, "default": 1 },
+      { "name": "dpi", "type": "stepper", "label": "DPI", "min": 72, "max": 600, "default": 150 }
+    ],
+    "steps": [
+      [{ "engine": "poppler", "argv": ["-png", "-singlefile", "-f", "{page}", "-l", "{page}", "-r", "{dpi}", "{in}", "{out_stem}"] }]
+    ],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "capability-matrix.md PDF: pdftoppm -singlefile writes exactly {out_stem}.png, so one page becomes one named file."
+  },
+  {
+    "id": "pdf.page.to.jpg",
+    "title": "Page JPG",
+    "icon": "image",
+    "group": "more",
+    "category": "pdf",
+    "accepts": ["pdf"],
+    "input_exts": ["pdf"],
+    "output_ext": "jpg",
+    "engine": [{ "id": "poppler", "score": 100, "requires": [] }],
+    "options": [
+      { "name": "page", "type": "stepper", "label": "Page", "min": 1, "max": 10000, "default": 1 },
+      { "name": "dpi", "type": "stepper", "label": "DPI", "min": 72, "max": 600, "default": 150 }
+    ],
+    "steps": [
+      [{ "engine": "poppler", "argv": ["-jpeg", "-singlefile", "-f", "{page}", "-l", "{page}", "-r", "{dpi}", "{in}", "{out_stem}"] }]
+    ],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "capability-matrix.md PDF: pdftoppm -jpeg -singlefile."
+  },
+  {
+    "id": "pdf.to.docx",
+    "title": "Word",
+    "icon": "document",
+    "group": "quick",
+    "category": "pdf",
+    "accepts": ["pdf"],
+    "input_exts": ["pdf"],
+    "output_ext": "docx",
+    "engine": [{ "id": "libreoffice", "score": 100, "requires": [] }],
+    "options": [],
+    "steps": [
+      [
+        {
+          "engine": "libreoffice",
+          "argv": ["--headless", "--norestore", "--infilter=writer_pdf_import", "--convert-to", "docx", "--outdir", "{tmp_dir}", "{in}"],
+          "produce": "{tmp_dir}/{in_stem}.docx"
+        }
+      ]
+    ],
+    "estimate": "3-8 s",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "capability-matrix.md PDF: LibreOffice's writer_pdf_import filter converts a PDF into an editable document."
+  },
+  {
+    "id": "pdf.to.odt",
+    "title": "ODT",
+    "icon": "document",
+    "group": "more",
+    "category": "pdf",
+    "accepts": ["pdf"],
+    "input_exts": ["pdf"],
+    "output_ext": "odt",
+    "engine": [{ "id": "libreoffice", "score": 100, "requires": [] }],
+    "options": [],
+    "steps": [
+      [
+        {
+          "engine": "libreoffice",
+          "argv": ["--headless", "--norestore", "--infilter=writer_pdf_import", "--convert-to", "odt", "--outdir", "{tmp_dir}", "{in}"],
+          "produce": "{tmp_dir}/{in_stem}.odt"
+        }
+      ]
+    ],
+    "estimate": "3-8 s",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "capability-matrix.md PDF: the same LibreOffice PDF import into an ODT."
+  }
+]

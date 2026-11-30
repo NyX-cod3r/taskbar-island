@@ -401,6 +401,25 @@ pub struct Probe {
 }
 
 impl Probe {
+    /// The coarse kind used to group a mixed drop and to choose batch vs
+    /// per-file options (§3.2).
+    // §3.2: the drop UI reads the kind straight off the probe.
+    #[allow(dead_code)]
+    pub fn file_kind(&self) -> crate::engines::FileKind {
+        use crate::engines::FileKind;
+        match &self.kind {
+            ProbeKind::Image(_) => FileKind::Image,
+            ProbeKind::Video(_) => FileKind::Video,
+            ProbeKind::Audio(_) => FileKind::Audio,
+            ProbeKind::Document(_) => FileKind::Document,
+            ProbeKind::Pdf => FileKind::Pdf,
+            ProbeKind::Sheet(_) => FileKind::Spreadsheet,
+            ProbeKind::Present(_) => FileKind::Presentation,
+            ProbeKind::Zip => FileKind::Other,
+            _ => FileKind::Other,
+        }
+    }
+
     pub fn format(&self) -> SourceFormat {
         match &self.kind {
             ProbeKind::Image(info) => info.format,
@@ -439,6 +458,132 @@ impl Probe {
             _ => crate::view::fmt_size(self.bytes),
         }
     }
+}
+
+/// Result of expanding a drop that may contain folders (§3.2).
+#[allow(dead_code)]
+#[derive(Debug, Clone, Default)]
+pub struct Expanded {
+    pub files: Vec<String>,
+    /// The 500-file ceiling was reached; the caller shows the cap message.
+    pub truncated: bool,
+    /// Folders that could not be read (permissions, vanished drive).
+    pub unreadable: Vec<String>,
+}
+
+/// Recursively expands dropped folders into their files. Folders themselves
+/// are never converted; reparse points are skipped so a junction cannot walk
+/// outside the dropped tree (§3.8). Entries are sorted for a stable order, and
+/// the whole drop stops at `MAX_INPUTS`.
+#[allow(dead_code)]
+pub fn expand_drop(paths: &[String]) -> Expanded {
+    let mut expanded = Expanded::default();
+    let mut seen: Vec<String> = Vec::new();
+
+    for path in paths {
+        if expanded.files.len() >= MAX_INPUTS {
+            expanded.truncated = true;
+            break;
+        }
+        let dropped = Path::new(path);
+        let metadata = match std::fs::symlink_metadata(dropped) {
+            Ok(metadata) => metadata,
+            Err(_) => {
+                expanded.unreadable.push(path.clone());
+                continue;
+            }
+        };
+        if metadata.file_type().is_symlink() {
+            continue;
+        }
+        if metadata.is_file() {
+            push_unique(&mut expanded.files, &mut seen, path.clone());
+            continue;
+        }
+        if !metadata.is_dir() {
+            continue;
+        }
+
+        let mut stack = vec![dropped.to_path_buf()];
+        while let Some(dir) = stack.pop() {
+            if expanded.files.len() >= MAX_INPUTS {
+                expanded.truncated = true;
+                break;
+            }
+            let mut entries: Vec<std::path::PathBuf> = match std::fs::read_dir(&dir) {
+                Ok(entries) => entries.flatten().map(|entry| entry.path()).collect(),
+                Err(_) => {
+                    expanded.unreadable.push(dir.to_string_lossy().into_owned());
+                    continue;
+                }
+            };
+            entries.sort();
+            // Directories are pushed in reverse so the sorted order is kept
+            // when the stack pops them.
+            for entry in entries.into_iter().rev() {
+                let Ok(file_type) = std::fs::symlink_metadata(&entry).map(|m| m.file_type()) else {
+                    continue;
+                };
+                if file_type.is_symlink() {
+                    continue;
+                }
+                if file_type.is_dir() {
+                    stack.push(entry);
+                } else if file_type.is_file() {
+                    if expanded.files.len() >= MAX_INPUTS {
+                        expanded.truncated = true;
+                        break;
+                    }
+                    push_unique(
+                        &mut expanded.files,
+                        &mut seen,
+                        entry.to_string_lossy().into_owned(),
+                    );
+                }
+            }
+        }
+        if expanded.truncated {
+            break;
+        }
+    }
+    expanded
+}
+
+#[allow(dead_code)]
+fn push_unique(files: &mut Vec<String>, seen: &mut Vec<String>, path: String) {
+    if files.len() >= MAX_INPUTS {
+        return;
+    }
+    if seen.iter().any(|known| known.eq_ignore_ascii_case(&path)) {
+        return;
+    }
+    seen.push(path.clone());
+    files.push(path);
+}
+
+/// One run of same-kind files. A drop with one kind is a batch (the batch
+/// options apply); several kinds are shown side by side (§3.2).
+#[allow(dead_code)]
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ProbeGroup {
+    pub kind: crate::engines::FileKind,
+    pub indices: Vec<usize>,
+}
+
+#[allow(dead_code)]
+pub fn group_by_kind(probes: &[Probe]) -> Vec<ProbeGroup> {
+    let mut groups: Vec<ProbeGroup> = Vec::new();
+    for (index, probe) in probes.iter().enumerate() {
+        let kind = probe.file_kind();
+        match groups.iter_mut().find(|group| group.kind == kind) {
+            Some(group) => group.indices.push(index),
+            None => groups.push(ProbeGroup {
+                kind,
+                indices: vec![index],
+            }),
+        }
+    }
+    groups
 }
 
 pub fn probe_all(paths: &[String]) -> Vec<Probe> {
@@ -1141,5 +1286,82 @@ mod tests {
         let probe = probe_path(&path.display().to_string());
         assert!(matches!(probe.kind, ProbeKind::TooLarge { .. }));
         let _ = std::fs::remove_dir_all(dir);
+    }
+
+    fn scratch(name: &str) -> std::path::PathBuf {
+        let dir = Path::new(env!("CARGO_MANIFEST_DIR"))
+            .join("target")
+            .join("drop-tests")
+            .join(format!("{name}-{}", std::process::id()));
+        let _ = std::fs::create_dir_all(&dir);
+        dir
+    }
+
+    #[test]
+    fn folder_drops_expand_recursively_and_stop_at_the_cap() {
+        let root = scratch("tree");
+        let _ = std::fs::remove_dir_all(&root);
+        std::fs::create_dir_all(root.join("nested/deeper")).unwrap();
+        std::fs::write(root.join("one.txt"), b"1").unwrap();
+        std::fs::write(root.join("nested/two.txt"), b"2").unwrap();
+        std::fs::write(root.join("nested/deeper/three.txt"), b"3").unwrap();
+
+        let dropped = vec![root.display().to_string()];
+        let expanded = expand_drop(&dropped);
+        assert!(!expanded.truncated);
+        assert!(expanded.unreadable.is_empty());
+        let names: Vec<String> = expanded
+            .files
+            .iter()
+            .map(|path| {
+                Path::new(path)
+                    .file_name()
+                    .unwrap()
+                    .to_string_lossy()
+                    .into_owned()
+            })
+            .collect();
+        assert_eq!(names, vec!["one.txt", "two.txt", "three.txt"]);
+        // The folder itself is never a conversion input.
+        assert!(expanded.files.iter().all(|path| Path::new(path).is_file()));
+
+        // A vanished path is reported, never converted.
+        let missing = root.join("gone").display().to_string();
+        let expanded = expand_drop(std::slice::from_ref(&missing));
+        assert!(expanded.files.is_empty());
+        assert_eq!(expanded.unreadable, vec![missing]);
+
+        // 505 files: exactly the 500-file ceiling, and the caller is told.
+        let big = scratch("cap");
+        let _ = std::fs::remove_dir_all(&big);
+        std::fs::create_dir_all(&big).unwrap();
+        for index in 0..505 {
+            std::fs::write(big.join(format!("f{index}.txt")), b"x").unwrap();
+        }
+        let expanded = expand_drop(&[big.display().to_string()]);
+        assert_eq!(expanded.files.len(), MAX_INPUTS);
+        assert!(expanded.truncated);
+    }
+
+    #[test]
+    fn same_kind_drops_form_one_batch_and_mixed_drops_group() {
+        let corpus = Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus");
+        let png = corpus.join("solid.png").display().to_string();
+        let jpg = corpus.join("photo.jpg").display().to_string();
+        let mp3 = corpus.join("tone.mp3").display().to_string();
+
+        let same = probe_all(&[png.clone(), jpg]);
+        assert_eq!(same.len(), 2);
+        let groups = group_by_kind(&same);
+        assert_eq!(groups.len(), 1);
+        assert_eq!(groups[0].kind, crate::engines::FileKind::Image);
+        assert_eq!(groups[0].indices, vec![0, 1]);
+
+        let mixed = probe_all(&[png, mp3]);
+        let groups = group_by_kind(&mixed);
+        assert_eq!(groups.len(), 2);
+        assert_eq!(groups[0].kind, crate::engines::FileKind::Image);
+        assert_eq!(groups[1].kind, crate::engines::FileKind::Audio);
+        assert_eq!(groups[1].indices, vec![1]);
     }
 }

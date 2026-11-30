@@ -11,6 +11,7 @@ pub enum Json {
 }
 
 impl Json {
+    #[allow(dead_code)]
     pub fn get(&self, key: &str) -> Option<&Json> {
         match self {
             Json::Obj(fields) => fields.iter().find(|(k, _)| k == key).map(|(_, v)| v),
@@ -39,6 +40,7 @@ impl Json {
         }
     }
 
+    #[allow(dead_code)]
     pub fn as_i32(&self) -> Option<i32> {
         self.as_f64().map(|n| n as i32)
     }
@@ -46,6 +48,14 @@ impl Json {
     pub fn as_array(&self) -> Option<&[Json]> {
         match self {
             Json::Arr(a) => Some(a),
+            _ => None,
+        }
+    }
+
+    /// Object fields in declaration order. `None` for every other kind.
+    pub fn as_object(&self) -> Option<&[(String, Json)]> {
+        match self {
+            Json::Obj(fields) => Some(fields),
             _ => None,
         }
     }
@@ -65,6 +75,7 @@ pub fn parse(text: &str) -> Result<Json, String> {
     Ok(value)
 }
 
+#[allow(dead_code)]
 pub fn to_string_pretty(value: &Json) -> String {
     let mut out = String::new();
     write_value(value, 0, &mut out);
@@ -72,6 +83,7 @@ pub fn to_string_pretty(value: &Json) -> String {
     out
 }
 
+#[allow(dead_code)]
 fn write_value(value: &Json, indent: usize, out: &mut String) {
     match value {
         Json::Null => out.push_str("null"),
@@ -124,12 +136,14 @@ fn write_value(value: &Json, indent: usize, out: &mut String) {
     }
 }
 
+#[allow(dead_code)]
 fn push_indent(out: &mut String, level: usize) {
     for _ in 0..level {
         out.push_str("  ");
     }
 }
 
+#[allow(dead_code)]
 fn write_string(s: &str, out: &mut String) {
     out.push('"');
     for c in s.chars() {

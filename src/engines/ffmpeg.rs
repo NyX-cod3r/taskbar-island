@@ -171,7 +171,7 @@ fn execute(
 
 /// `-progress pipe:1` emits `out_time_us` on current builds and `out_time_ms`
 /// (also microseconds) on older ones.
-fn progress_seconds(line: &str) -> Option<f64> {
+pub(crate) fn progress_seconds(line: &str) -> Option<f64> {
     let value = line
         .strip_prefix("out_time_us=")
         .or_else(|| line.strip_prefix("out_time_ms="))?;
@@ -179,7 +179,7 @@ fn progress_seconds(line: &str) -> Option<f64> {
     (micros >= 0.0).then_some(micros / 1_000_000.0)
 }
 
-fn probe_media(ffmpeg: &Path, input: &Path, cancel: &CancelToken) -> Option<MediaInfo> {
+pub(crate) fn probe_media(ffmpeg: &Path, input: &Path, cancel: &CancelToken) -> Option<MediaInfo> {
     let ffprobe = ffprobe_beside(ffmpeg)?;
     let args = vec![
         OsString::from("-v"),

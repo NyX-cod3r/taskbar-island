@@ -1,0 +1,300 @@
+[
+  {
+    "id": "doc.md.to.docx",
+    "title": "Word",
+    "icon": "document",
+    "group": "quick",
+    "category": "document",
+    "accepts": ["document"],
+    "input_exts": ["md", "markdown"],
+    "output_ext": "docx",
+    "engine": [{ "id": "pandoc", "score": 100, "requires": [] }],
+    "options": [
+      { "name": "toc", "type": "toggle", "label": "Table of contents", "default": false },
+      { "name": "toc_depth", "type": "stepper", "label": "TOC depth", "min": 1, "max": 6, "default": 2, "show_if": { "option": "toc" } }
+    ],
+    "steps": [
+      [
+        {
+          "engine": "pandoc",
+          "argv": [
+            "{in}", "--standalone",
+            { "when": { "option": "toc" }, "then": ["--toc", "--toc-depth", "{toc_depth}"], "else": [] },
+            "-o", "{out}"
+          ]
+        }
+      ]
+    ],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "reference-analysis.md §3.1: Pandoc reads markdown and writes docx; --toc/--toc-depth are documented flags (verified on 3.12)."
+  },
+  {
+    "id": "doc.md.to.html",
+    "title": "HTML",
+    "icon": "document",
+    "group": "quick",
+    "category": "document",
+    "accepts": ["document"],
+    "input_exts": ["md", "markdown"],
+    "output_ext": "html",
+    "engine": [{ "id": "pandoc", "score": 100, "requires": [] }],
+    "options": [
+      {
+        "name": "highlight",
+        "type": "choice",
+        "label": "Code style",
+        "values": ["tango", "pygments", "kate", "monochrome", "breezedark"],
+        "default": "tango"
+      }
+    ],
+    "steps": [
+      [{ "engine": "pandoc", "argv": ["{in}", "--standalone", "--syntax-highlighting={highlight}", "-o", "{out}"] }]
+    ],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "reference-analysis.md §3.1: --syntax-highlighting is Pandoc's documented style flag (verified on 3.12)."
+  },
+  {
+    "id": "doc.md.to.epub",
+    "title": "EPUB",
+    "icon": "document",
+    "group": "more",
+    "category": "document",
+    "accepts": ["document"],
+    "input_exts": ["md", "markdown"],
+    "output_ext": "epub",
+    "engine": [{ "id": "pandoc", "score": 100, "requires": [] }],
+    "options": [],
+    "steps": [
+      [{ "engine": "pandoc", "argv": ["{in}", "--standalone", "-o", "{out}"] }]
+    ],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "reference-analysis.md §3.1: Pandoc's EPUB writer."
+  },
+  {
+    "id": "doc.md.to.txt",
+    "title": "Text",
+    "icon": "document",
+    "group": "more",
+    "category": "document",
+    "accepts": ["document"],
+    "input_exts": ["md", "markdown"],
+    "output_ext": "txt",
+    "engine": [{ "id": "pandoc", "score": 100, "requires": [] }],
+    "options": [],
+    "steps": [
+      [{ "engine": "pandoc", "argv": ["{in}", "-t", "plain", "-o", "{out}"] }]
+    ],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "reference-analysis.md §3.1: Pandoc's plain-text writer."
+  },
+  {
+    "id": "doc.docx.to.md",
+    "title": "Markdown",
+    "icon": "document",
+    "group": "quick",
+    "category": "document",
+    "accepts": ["document"],
+    "input_exts": ["docx"],
+    "output_ext": "md",
+    "engine": [{ "id": "pandoc", "score": 100, "requires": [] }],
+    "options": [],
+    "steps": [
+      [{ "engine": "pandoc", "argv": ["{in}", "-t", "markdown", "-o", "{out}"] }]
+    ],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "reference-analysis.md §3.1: Pandoc reads docx and writes markdown."
+  },
+  {
+    "id": "doc.docx.to.html",
+    "title": "HTML",
+    "icon": "document",
+    "group": "more",
+    "category": "document",
+    "accepts": ["document"],
+    "input_exts": ["docx"],
+    "output_ext": "html",
+    "engine": [{ "id": "pandoc", "score": 100, "requires": [] }],
+    "options": [],
+    "steps": [
+      [{ "engine": "pandoc", "argv": ["{in}", "--standalone", "-o", "{out}"] }]
+    ],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "reference-analysis.md §3.1: Pandoc's HTML writer."
+  },
+  {
+    "id": "doc.docx.to.txt",
+    "title": "Text",
+    "icon": "document",
+    "group": "quick",
+    "category": "document",
+    "accepts": ["document"],
+    "input_exts": ["docx"],
+    "output_ext": "txt",
+    "engine": [{ "id": "pandoc", "score": 100, "requires": [] }],
+    "options": [],
+    "steps": [
+      [{ "engine": "pandoc", "argv": ["{in}", "-t", "plain", "-o", "{out}"] }]
+    ],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "reference-analysis.md §3.1: Pandoc's plain-text writer."
+  },
+  {
+    "id": "doc.docx.to.epub",
+    "title": "EPUB",
+    "icon": "document",
+    "group": "quick",
+    "category": "document",
+    "accepts": ["document"],
+    "input_exts": ["docx"],
+    "output_ext": "epub",
+    "engine": [{ "id": "pandoc", "score": 100, "requires": [] }],
+    "options": [],
+    "steps": [
+      [{ "engine": "pandoc", "argv": ["{in}", "--standalone", "-o", "{out}"] }]
+    ],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "reference-analysis.md §3.1: Pandoc's EPUB writer."
+  },
+  {
+    "id": "doc.html.to.md",
+    "title": "Markdown",
+    "icon": "document",
+    "group": "more",
+    "category": "document",
+    "accepts": ["document"],
+    "input_exts": ["html", "htm"],
+    "output_ext": "md",
+    "engine": [{ "id": "pandoc", "score": 100, "requires": [] }],
+    "options": [],
+    "steps": [
+      [{ "engine": "pandoc", "argv": ["{in}", "-t", "markdown", "-o", "{out}"] }]
+    ],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "reference-analysis.md §3.1: Pandoc's HTML reader and markdown writer."
+  },
+  {
+    "id": "doc.html.to.docx",
+    "title": "Word",
+    "icon": "document",
+    "group": "more",
+    "category": "document",
+    "accepts": ["document"],
+    "input_exts": ["html", "htm"],
+    "output_ext": "docx",
+    "engine": [{ "id": "pandoc", "score": 100, "requires": [] }],
+    "options": [],
+    "steps": [
+      [{ "engine": "pandoc", "argv": ["{in}", "-o", "{out}"] }]
+    ],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "reference-analysis.md §3.1: Pandoc's HTML reader and docx writer."
+  },
+  {
+    "id": "doc.odt.to.docx",
+    "title": "Word",
+    "icon": "document",
+    "group": "more",
+    "category": "document",
+    "accepts": ["document"],
+    "input_exts": ["odt"],
+    "output_ext": "docx",
+    "engine": [{ "id": "pandoc", "score": 100, "requires": [] }],
+    "options": [],
+    "steps": [
+      [{ "engine": "pandoc", "argv": ["{in}", "-o", "{out}"] }]
+    ],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "reference-analysis.md §3.1: Pandoc reads ODT and writes docx."
+  },
+  {
+    "id": "doc.docx.to.odt",
+    "title": "ODT",
+    "icon": "document",
+    "group": "more",
+    "category": "document",
+    "accepts": ["document"],
+    "input_exts": ["docx"],
+    "output_ext": "odt",
+    "engine": [{ "id": "pandoc", "score": 100, "requires": [] }],
+    "options": [],
+    "steps": [
+      [{ "engine": "pandoc", "argv": ["{in}", "-o", "{out}"] }]
+    ],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "reference-analysis.md §3.1: Pandoc's ODT writer."
+  },
+  {
+    "id": "doc.docx.to.pdf",
+    "title": "PDF",
+    "icon": "pdf",
+    "group": "quick",
+    "category": "document",
+    "accepts": ["document"],
+    "input_exts": ["docx", "doc", "odt", "rtf"],
+    "output_ext": "pdf",
+    "engine": [{ "id": "libreoffice", "score": 100, "requires": [] }],
+    "options": [],
+    "steps": [
+      [
+        {
+          "engine": "libreoffice",
+          "argv": ["--headless", "--norestore", "--convert-to", "pdf", "--outdir", "{tmp_dir}", "{in}"],
+          "produce": "{tmp_dir}/{in_stem}.pdf"
+        }
+      ]
+    ],
+    "estimate": "3-8 s",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "§3.4 pandoc→PDF only when a PDF engine exists; LibreOffice's own PDF writer is the probed path. --headless --norestore is its documented batch mode."
+  },
+  {
+    "id": "doc.odt.to.pdf",
+    "title": "PDF",
+    "icon": "pdf",
+    "group": "more",
+    "category": "document",
+    "accepts": ["document"],
+    "input_exts": ["odt", "docx", "doc", "rtf"],
+    "output_ext": "pdf",
+    "engine": [{ "id": "libreoffice", "score": 100, "requires": [] }],
+    "options": [],
+    "steps": [
+      [
+        {
+          "engine": "libreoffice",
+          "argv": ["--headless", "--norestore", "--convert-to", "pdf", "--outdir", "{tmp_dir}", "{in}"],
+          "produce": "{tmp_dir}/{in_stem}.pdf"
+        }
+      ]
+    ],
+    "estimate": "3-8 s",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "§3.4: the same LibreOffice PDF path for ODT sources."
+  }
+]

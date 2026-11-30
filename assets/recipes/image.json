@@ -1,0 +1,239 @@
+[
+  {
+    "id": "image.to.jpg",
+    "title": "JPG",
+    "icon": "image",
+    "group": "quick",
+    "category": "image",
+    "accepts": ["image"],
+    "input_exts": ["png", "webp", "bmp", "tiff", "gif", "avif"],
+    "output_ext": "jpg",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": ["mjpeg"] }],
+    "options": [
+      { "name": "quality", "type": "slider", "label": "Quality", "min": 2, "max": 31, "default": 2 }
+    ],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-i", "{in}", "-frames:v", "1", "-q:v", "{quality}", "{out}"] }]
+    ],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "capability-matrix.md Image × Image: ffmpeg mjpeg is the probed JPEG writer; -q:v 2..31 is ffmpeg's documented JPEG scale."
+  },
+  {
+    "id": "image.to.png",
+    "title": "PNG",
+    "icon": "image",
+    "group": "quick",
+    "category": "image",
+    "accepts": ["image"],
+    "input_exts": ["jpg", "jpeg", "webp", "bmp", "tiff", "gif", "avif"],
+    "output_ext": "png",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": ["png"] }],
+    "options": [],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-i", "{in}", "-frames:v", "1", "{out}"] }]
+    ],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "capability-matrix.md Image × Image: ffmpeg png encoder with the image2 muxer."
+  },
+  {
+    "id": "image.to.webp",
+    "title": "WebP",
+    "icon": "image",
+    "group": "quick",
+    "category": "image",
+    "accepts": ["image"],
+    "input_exts": ["jpg", "jpeg", "png", "bmp", "tiff", "gif", "avif"],
+    "output_ext": "webp",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": ["libwebp"] }],
+    "options": [
+      { "name": "quality", "type": "slider", "label": "Quality", "min": 0, "max": 100, "default": 80 }
+    ],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-i", "{in}", "-frames:v", "1", "-c:v", "libwebp", "-quality", "{quality}", "{out}"] }]
+    ],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "capability-matrix.md Image × Image: libwebp quality 0..100 is ffmpeg's documented WebP option."
+  },
+  {
+    "id": "image.to.avif",
+    "title": "AVIF",
+    "icon": "image",
+    "group": "quick",
+    "category": "image",
+    "accepts": ["image"],
+    "input_exts": ["jpg", "jpeg", "png", "webp", "bmp", "tiff", "gif"],
+    "output_ext": "avif",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": ["libaom-av1"] }],
+    "options": [
+      { "name": "quality", "type": "slider", "label": "CRF", "min": 0, "max": 63, "default": 30 }
+    ],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-i", "{in}", "-frames:v", "1", "-c:v", "libaom-av1", "-still-picture", "1", "-crf", "{quality}", "{out}"] }]
+    ],
+    "estimate": "1-3 s",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "capability-matrix.md Image × Image: AVIF needs libaom-av1; -still-picture 1 writes a single AVIF image."
+  },
+  {
+    "id": "image.to.gif",
+    "title": "GIF",
+    "icon": "image",
+    "group": "more",
+    "category": "image",
+    "accepts": ["image"],
+    "input_exts": ["jpg", "jpeg", "png", "webp", "bmp", "tiff"],
+    "output_ext": "gif",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": ["gif"] }],
+    "options": [],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-i", "{in}", "-frames:v", "1", "{out}"] }]
+    ],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "capability-matrix.md Image × Image: ffmpeg gif encoder; one frame, so a still image stays a still GIF."
+  },
+  {
+    "id": "image.to.bmp",
+    "title": "BMP",
+    "icon": "image",
+    "group": "more",
+    "category": "image",
+    "accepts": ["image"],
+    "input_exts": ["jpg", "jpeg", "png", "webp", "tiff", "gif"],
+    "output_ext": "bmp",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": ["bmp"] }],
+    "options": [],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-i", "{in}", "-frames:v", "1", "{out}"] }]
+    ],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "capability-matrix.md Image × Image: ffmpeg bmp encoder with the image2 muxer."
+  },
+  {
+    "id": "image.to.tiff",
+    "title": "TIFF",
+    "icon": "image",
+    "group": "more",
+    "category": "image",
+    "accepts": ["image"],
+    "input_exts": ["jpg", "jpeg", "png", "webp", "bmp", "gif"],
+    "output_ext": "tiff",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": ["tiff"] }],
+    "options": [],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-i", "{in}", "-frames:v", "1", "{out}"] }]
+    ],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "capability-matrix.md Image × Image: ffmpeg tiff encoder with the image2 muxer."
+  },
+  {
+    "id": "image.resize",
+    "title": "Resize",
+    "icon": "resize",
+    "group": "quick",
+    "category": "image",
+    "accepts": ["image"],
+    "input_exts": ["jpg", "jpeg", "png", "webp", "bmp", "tiff", "avif"],
+    "output_ext": "{ext}",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": [] }],
+    "options": [
+      { "name": "width", "type": "stepper", "label": "Width", "min": 64, "max": 7680, "default": 1920, "unit": "px" }
+    ],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-i", "{in}", "-vf", "scale={width}:-2", "{out}"] }]
+    ],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "capability-matrix.md Image: ffmpeg scale filter; -2 keeps the aspect ratio with an even height. The output keeps the input format ({ext})."
+  },
+  {
+    "id": "image.rotate",
+    "title": "Rotate",
+    "icon": "rotate",
+    "group": "quick",
+    "category": "image",
+    "accepts": ["image"],
+    "input_exts": ["jpg", "jpeg", "png", "webp", "bmp", "tiff"],
+    "output_ext": "{ext}",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": [] }],
+    "options": [
+      {
+        "name": "angle",
+        "type": "segmented",
+        "label": "Angle",
+        "values": ["90", "180", "270"],
+        "labels": ["90°", "180°", "270°"],
+        "default": "90",
+        "map": { "90": "transpose=1", "180": "hflip,vflip", "270": "transpose=2" }
+      }
+    ],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-i", "{in}", "-vf", "{angle}", "{out}"] }]
+    ],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "capability-matrix.md Image: ffmpeg transpose/hflip/vflip filters; 180° is two flips because transpose only turns by 90°."
+  },
+  {
+    "id": "image.grayscale",
+    "title": "Grayscale",
+    "icon": "image",
+    "group": "more",
+    "category": "image",
+    "accepts": ["image"],
+    "input_exts": ["jpg", "jpeg", "png", "webp", "bmp", "tiff"],
+    "output_ext": "{ext}",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": [] }],
+    "options": [],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-i", "{in}", "-vf", "format=gray", "{out}"] }]
+    ],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "capability-matrix.md Image: ffmpeg's format=gray pixel format."
+  },
+  {
+    "id": "image.flip",
+    "title": "Flip",
+    "icon": "rotate",
+    "group": "more",
+    "category": "image",
+    "accepts": ["image"],
+    "input_exts": ["jpg", "jpeg", "png", "webp", "bmp", "tiff"],
+    "output_ext": "{ext}",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": [] }],
+    "options": [
+      {
+        "name": "direction",
+        "type": "segmented",
+        "label": "Direction",
+        "values": ["horizontal", "vertical"],
+        "labels": ["Horizontal", "Vertical"],
+        "default": "horizontal",
+        "map": { "horizontal": "hflip", "vertical": "vflip" }
+      }
+    ],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-i", "{in}", "-vf", "{direction}", "{out}"] }]
+    ],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "capability-matrix.md Image: ffmpeg hflip/vflip filters."
+  }
+]

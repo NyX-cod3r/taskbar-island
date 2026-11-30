@@ -1,0 +1,491 @@
+[
+  {
+    "id": "video.remux.mp4",
+    "title": "MP4",
+    "icon": "video",
+    "group": "quick",
+    "category": "video",
+    "accepts": ["video"],
+    "input_exts": ["mkv", "mov", "avi", "webm", "wmv"],
+    "output_ext": "mp4",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": [] }],
+    "options": [],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-i", "{in}", "-c", "copy", "{out}"] }]
+    ],
+    "estimate": "instant",
+    "progress": "ffmpeg_progress",
+    "provenance": "own recipe",
+    "justification": "§3.4 'fast remux first': stream copy, no re-encode, so it finishes at disk speed. Fails honestly when a codec has no MP4 mapping."
+  },
+  {
+    "id": "video.remux.mkv",
+    "title": "MKV",
+    "icon": "video",
+    "group": "more",
+    "category": "video",
+    "accepts": ["video"],
+    "input_exts": ["mp4", "mov", "avi", "webm", "wmv"],
+    "output_ext": "mkv",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": [] }],
+    "options": [],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-i", "{in}", "-c", "copy", "{out}"] }]
+    ],
+    "estimate": "instant",
+    "progress": "ffmpeg_progress",
+    "provenance": "own recipe",
+    "justification": "§3.4 'fast remux first': Matroska accepts nearly every codec, so stream copy is the safe first choice."
+  },
+  {
+    "id": "video.convert.mp4",
+    "title": "Convert to MP4",
+    "icon": "video",
+    "group": "quick",
+    "category": "video",
+    "accepts": ["video"],
+    "input_exts": ["mkv", "avi", "mov"],
+    "output_ext": "mp4",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": ["libx264"] }],
+    "options": [
+      { "name": "crf", "type": "slider", "label": "Quality", "min": 0, "max": 51, "default": 23 },
+      {
+        "name": "preset",
+        "type": "choice",
+        "label": "Speed",
+        "values": ["ultrafast", "superfast", "veryfast", "faster", "medium", "slow", "slower", "veryslow"],
+        "default": "medium"
+      }
+    ],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-i", "{in}", "-c:v", "libx264", "-crf", "{crf}", "-preset", "{preset}", "-c:a", "aac", "{out}"] }]
+    ],
+    "estimate": "1x realtime",
+    "progress": "ffmpeg_progress",
+    "provenance": "catalog",
+    "justification": ""
+  },
+  {
+    "id": "video.compress.h264.target-size",
+    "title": "Compress",
+    "icon": "compress",
+    "group": "quick",
+    "category": "video",
+    "accepts": ["video"],
+    "input_exts": ["mp4", "mkv", "avi", "mov"],
+    "output_ext": "mp4",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": ["libx264"] }],
+    "options": [
+      { "name": "crf", "type": "slider", "label": "CRF", "min": 0, "max": 51, "default": 23 },
+      {
+        "name": "preset",
+        "type": "choice",
+        "label": "Preset",
+        "values": ["ultrafast", "superfast", "veryfast", "faster", "medium", "slow", "slower", "veryslow"],
+        "default": "medium"
+      }
+    ],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-i", "{in}", "-c:v", "libx264", "-crf", "{crf}", "-preset", "{preset}", "-c:a", "aac", "-b:a", "128k", "{out}"] }]
+    ],
+    "estimate": "1x realtime",
+    "progress": "ffmpeg_progress",
+    "provenance": "catalog",
+    "justification": ""
+  },
+  {
+    "id": "video.compress.h264.two-pass",
+    "title": "Compress to size",
+    "icon": "compress",
+    "group": "quick",
+    "category": "video",
+    "accepts": ["video"],
+    "input_exts": ["mp4", "mkv", "avi", "mov", "webm"],
+    "output_ext": "mp4",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": ["libx264"] }],
+    "options": [
+      { "name": "size_target", "type": "size_target", "label": "Target size", "min": 1, "max": 4096, "default": 25, "unit": "MB" },
+      { "name": "audio_bitrate", "type": "slider", "label": "Audio bitrate", "min": 32, "max": 320, "default": 128, "unit": "kbps" },
+      { "name": "preset", "type": "choice", "label": "Encoder preset", "values": ["ultrafast", "superfast", "veryfast", "faster", "medium", "slow", "slower", "veryslow"], "default": "veryfast" }
+    ],
+    "presets": [
+      { "name": "WhatsApp", "values": { "size_target": 16, "audio_bitrate": 96 } },
+      { "name": "Web", "values": { "size_target": 25, "audio_bitrate": 128 } },
+      { "name": "Archive", "values": { "size_target": 250, "audio_bitrate": 192 } },
+      { "name": "Smallest", "values": { "size_target": 5, "audio_bitrate": 64 } }
+    ],
+    "steps": [
+      [
+        { "engine": "ffmpeg", "argv": ["-i", "{in}", "-c:v", "libx264", "-b:v", "{video_bitrate}k", "-pass", "1", "-an", "-passlogfile", "{tmp_dir}/pass", "-f", "null", "NUL"] }
+      ],
+      [
+        { "engine": "ffmpeg", "argv": ["-i", "{in}", "-c:v", "libx264", "-b:v", "{video_bitrate}k", "-pass", "2", "-passlogfile", "{tmp_dir}/pass", "-c:a", "aac", "-b:a", "{audio_bitrate}k", "{out}"] }
+      ]
+    ],
+    "estimate": "2x realtime",
+    "progress": "steps",
+    "provenance": "own recipe",
+    "justification": "§3.4 compress-to-size: two passes, video_bitrate = target×8/duration − audio_bitrate minus 3% overhead; the pass log lives in the private workspace so nothing is written beside the source."
+  },
+  {
+    "id": "video.compress.h264",
+    "title": "Compress (CRF)",
+    "icon": "compress",
+    "group": "more",
+    "category": "video",
+    "accepts": ["video"],
+    "input_exts": ["mp4", "mkv", "avi", "mov", "webm"],
+    "output_ext": "mp4",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": ["libx264"] }],
+    "options": [
+      {
+        "name": "quality",
+        "type": "segmented",
+        "label": "Quality",
+        "values": ["small", "balanced", "best"],
+        "labels": ["Small", "Balanced", "Best"],
+        "default": "balanced",
+        "map": { "small": "28", "balanced": "23", "best": "18" }
+      },
+      {
+        "name": "preset",
+        "type": "choice",
+        "label": "Encoder preset",
+        "values": ["ultrafast", "superfast", "veryfast", "faster", "medium", "slow", "slower", "veryslow"],
+        "default": "veryfast"
+      },
+      {
+        "name": "hardware",
+        "type": "toggle",
+        "label": "Hardware encoding",
+        "default": false,
+        "enable_if": { "capability": "hw_encoder:h264" }
+      }
+    ],
+    "steps": [
+      [
+        {
+          "engine": "ffmpeg",
+          "argv": [
+            "-y", "-i", "{in}",
+            { "when": { "option": "hardware" }, "then": ["-c:v", "h264_nvenc", "-cq", "{quality}", "-preset", "p5"], "else": ["-c:v", "libx264", "-crf", "{quality}", "-preset", "{preset}"] },
+            "-c:a", "aac", "-b:a", "128k", "{out}"
+          ]
+        }
+      ]
+    ],
+    "estimate": "1x realtime",
+    "progress": "ffmpeg_progress",
+    "provenance": "own recipe",
+    "justification": "§3.4 CRF segmented Small/Balanced/Best with veryfast default; the GPU branch is only offered when the probe's H.264 test-encode passed (§3.1)."
+  },
+  {
+    "id": "video.compress.h265",
+    "title": "H.265",
+    "icon": "compress",
+    "group": "more",
+    "category": "video",
+    "accepts": ["video"],
+    "input_exts": ["mp4", "mkv", "mov", "avi", "webm"],
+    "output_ext": "mp4",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": ["libx265"] }],
+    "options": [
+      {
+        "name": "quality",
+        "type": "segmented",
+        "label": "Quality",
+        "values": ["small", "balanced", "best"],
+        "labels": ["Small", "Balanced", "Best"],
+        "default": "balanced",
+        "map": { "small": "30", "balanced": "26", "best": "21" }
+      },
+      {
+        "name": "preset",
+        "type": "choice",
+        "label": "Encoder preset",
+        "values": ["ultrafast", "superfast", "veryfast", "faster", "medium", "slow", "slower", "veryslow"],
+        "default": "veryfast"
+      }
+    ],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-i", "{in}", "-c:v", "libx265", "-crf", "{quality}", "-preset", "{preset}", "-c:a", "aac", "-b:a", "128k", "{out}"] }]
+    ],
+    "estimate": "2x realtime",
+    "progress": "ffmpeg_progress",
+    "provenance": "own recipe",
+    "justification": "capability-matrix.md Video: libx265 is probed; H.265 CRF is offset ~3 higher than H.264 for a comparable visual result."
+  },
+  {
+    "id": "video.convert.webm",
+    "title": "WebM",
+    "icon": "video",
+    "group": "more",
+    "category": "video",
+    "accepts": ["video"],
+    "input_exts": ["mp4", "mkv", "mov", "avi"],
+    "output_ext": "webm",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": ["libvpx-vp9"] }],
+    "options": [
+      {
+        "name": "quality",
+        "type": "segmented",
+        "label": "Quality",
+        "values": ["small", "balanced", "best"],
+        "labels": ["Small", "Balanced", "Best"],
+        "default": "balanced",
+        "map": { "small": "45", "balanced": "35", "best": "25" }
+      }
+    ],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-i", "{in}", "-c:v", "libvpx-vp9", "-crf", "{quality}", "-b:v", "0", "-c:a", "libopus", "-b:a", "96k", "{out}"] }]
+    ],
+    "estimate": "2x realtime",
+    "progress": "ffmpeg_progress",
+    "provenance": "own recipe",
+    "justification": "capability-matrix.md Video: VP9 needs libvpx-vp9; -b:v 0 makes CRF the only quality control (ffmpeg's documented VP9 mode)."
+  },
+  {
+    "id": "video.convert.mkv",
+    "title": "MKV (H.265)",
+    "icon": "video",
+    "group": "more",
+    "category": "video",
+    "accepts": ["video"],
+    "input_exts": ["mp4", "mov", "avi", "webm"],
+    "output_ext": "mkv",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": ["libx265"] }],
+    "options": [
+      {
+        "name": "quality",
+        "type": "segmented",
+        "label": "Quality",
+        "values": ["small", "balanced", "best"],
+        "labels": ["Small", "Balanced", "Best"],
+        "default": "balanced",
+        "map": { "small": "30", "balanced": "26", "best": "21" }
+      }
+    ],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-i", "{in}", "-c:v", "libx265", "-crf", "{quality}", "-c:a", "aac", "-b:a", "128k", "{out}"] }]
+    ],
+    "estimate": "2x realtime",
+    "progress": "ffmpeg_progress",
+    "provenance": "own recipe",
+    "justification": "capability-matrix.md Video: Matroska muxer plus libx265, both probed."
+  },
+  {
+    "id": "video.convert.avi",
+    "title": "AVI",
+    "icon": "video",
+    "group": "more",
+    "category": "video",
+    "accepts": ["video"],
+    "input_exts": ["mp4", "mkv", "mov", "webm"],
+    "output_ext": "avi",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": ["mpeg4"] }],
+    "options": [
+      { "name": "quality", "type": "slider", "label": "Quality", "min": 2, "max": 31, "default": 4 }
+    ],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-i", "{in}", "-c:v", "mpeg4", "-q:v", "{quality}", "-c:a", "libmp3lame", "-b:a", "128k", "{out}"] }]
+    ],
+    "estimate": "1x realtime",
+    "progress": "ffmpeg_progress",
+    "provenance": "own recipe",
+    "justification": "capability-matrix.md Video: AVI is the legacy container; mpeg4 + libmp3lame are the compatible pair."
+  },
+  {
+    "id": "video.convert.mov",
+    "title": "MOV",
+    "icon": "video",
+    "group": "more",
+    "category": "video",
+    "accepts": ["video"],
+    "input_exts": ["mp4", "mkv", "avi", "webm"],
+    "output_ext": "mov",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": ["libx264"] }],
+    "options": [
+      {
+        "name": "quality",
+        "type": "segmented",
+        "label": "Quality",
+        "values": ["small", "balanced", "best"],
+        "labels": ["Small", "Balanced", "Best"],
+        "default": "balanced",
+        "map": { "small": "28", "balanced": "23", "best": "18" }
+      }
+    ],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-i", "{in}", "-c:v", "libx264", "-crf", "{quality}", "-c:a", "aac", "-b:a", "128k", "{out}"] }]
+    ],
+    "estimate": "1x realtime",
+    "progress": "ffmpeg_progress",
+    "provenance": "own recipe",
+    "justification": "capability-matrix.md Video: QuickTime muxer plus libx264/aac, all probed."
+  },
+  {
+    "id": "video.to.gif",
+    "title": "GIF",
+    "icon": "image",
+    "group": "quick",
+    "category": "video",
+    "accepts": ["video"],
+    "input_exts": ["mp4", "mkv", "mov", "avi", "webm"],
+    "output_ext": "gif",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": ["gif"] }],
+    "options": [
+      { "name": "fps", "type": "stepper", "label": "Frames/s", "min": 1, "max": 30, "default": 12 },
+      { "name": "width", "type": "stepper", "label": "Width", "min": 64, "max": 1920, "default": 480, "unit": "px" }
+    ],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-i", "{in}", "-vf", "fps={fps},scale={width}:-1:flags=lanczos", "-loop", "0", "{out}"] }]
+    ],
+    "estimate": "1x realtime",
+    "progress": "ffmpeg_progress",
+    "provenance": "own recipe",
+    "justification": "capability-matrix.md Video: ffmpeg gif encoder; fps+scale keep the file size sane (§3.4)."
+  },
+  {
+    "id": "video.extract.audio.mp3",
+    "title": "MP3",
+    "icon": "audio",
+    "group": "quick",
+    "category": "video",
+    "accepts": ["video"],
+    "input_exts": ["mp4", "mkv", "mov", "avi", "webm", "wmv"],
+    "output_ext": "mp3",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": ["libmp3lame"] }],
+    "options": [
+      { "name": "bitrate", "type": "choice", "label": "Bitrate", "values": ["96", "128", "192", "256", "320"], "default": "192", "unit": "kbps" }
+    ],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-i", "{in}", "-vn", "-c:a", "libmp3lame", "-b:a", "{bitrate}k", "{out}"] }]
+    ],
+    "estimate": "instant",
+    "progress": "ffmpeg_progress",
+    "provenance": "own recipe",
+    "justification": "capability-matrix.md Video × Audio: audio-only demux plus libmp3lame."
+  },
+  {
+    "id": "video.extract.audio.m4a",
+    "title": "M4A",
+    "icon": "audio",
+    "group": "more",
+    "category": "video",
+    "accepts": ["video"],
+    "input_exts": ["mp4", "mkv", "mov", "avi", "webm", "wmv"],
+    "output_ext": "m4a",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": ["aac"] }],
+    "options": [
+      { "name": "bitrate", "type": "choice", "label": "Bitrate", "values": ["96", "128", "192", "256", "320"], "default": "192", "unit": "kbps" }
+    ],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-i", "{in}", "-vn", "-c:a", "aac", "-b:a", "{bitrate}k", "{out}"] }]
+    ],
+    "estimate": "instant",
+    "progress": "ffmpeg_progress",
+    "provenance": "own recipe",
+    "justification": "capability-matrix.md Video × Audio: AAC in the iPod/M4A muxer."
+  },
+  {
+    "id": "video.extract.audio.wav",
+    "title": "WAV",
+    "icon": "audio",
+    "group": "more",
+    "category": "video",
+    "accepts": ["video"],
+    "input_exts": ["mp4", "mkv", "mov", "avi", "webm", "wmv"],
+    "output_ext": "wav",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": ["pcm_s16le"] }],
+    "options": [],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-i", "{in}", "-vn", "-c:a", "pcm_s16le", "{out}"] }]
+    ],
+    "estimate": "instant",
+    "progress": "ffmpeg_progress",
+    "provenance": "own recipe",
+    "justification": "capability-matrix.md Video × Audio: 16-bit PCM WAV."
+  },
+  {
+    "id": "video.extract.frame",
+    "title": "Frame",
+    "icon": "image",
+    "group": "more",
+    "category": "video",
+    "accepts": ["video"],
+    "input_exts": ["mp4", "mkv", "mov", "avi", "webm", "wmv"],
+    "output_ext": "png",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": ["png"] }],
+    "options": [
+      { "name": "at", "type": "stepper", "label": "At", "min": 0, "max": 86400, "default": 0, "unit": "s" }
+    ],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-ss", "{at}", "-i", "{in}", "-frames:v", "1", "{out}"] }]
+    ],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "capability-matrix.md Video × Image: seek then one frame; PNG keeps it lossless."
+  },
+  {
+    "id": "video.trim",
+    "title": "Trim",
+    "icon": "trim",
+    "group": "more",
+    "category": "video",
+    "accepts": ["video"],
+    "input_exts": ["mp4", "mkv", "mov", "avi", "webm"],
+    "output_ext": "{ext}",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": [] }],
+    "options": [
+      { "name": "trim", "type": "time_range", "label": "Range", "default": [0, 30] }
+    ],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-ss", "{trim_start}", "-to", "{trim_end}", "-i", "{in}", "-c", "copy", "{out}"] }]
+    ],
+    "estimate": "instant",
+    "progress": "ffmpeg_progress",
+    "provenance": "own recipe",
+    "justification": "§3.4 trim: -ss/-to as input options with stream copy, so the cut is keyframe-aligned and costs no re-encode."
+  },
+  {
+    "id": "video.resize",
+    "title": "Resize",
+    "icon": "resize",
+    "group": "more",
+    "category": "video",
+    "accepts": ["video"],
+    "input_exts": ["mp4", "mkv", "mov", "avi", "webm"],
+    "output_ext": "{ext}",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": ["libx264"] }],
+    "options": [
+      { "name": "width", "type": "stepper", "label": "Width", "min": 64, "max": 7680, "default": 1280, "unit": "px" }
+    ],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-i", "{in}", "-vf", "scale={width}:-2", "-c:v", "libx264", "-crf", "23", "-c:a", "copy", "{out}"] }]
+    ],
+    "estimate": "1x realtime",
+    "progress": "ffmpeg_progress",
+    "provenance": "own recipe",
+    "justification": "§3.4 preprocessing: scale with an even height; audio is copied because it does not change."
+  },
+  {
+    "id": "video.mute",
+    "title": "Mute",
+    "icon": "audio",
+    "group": "more",
+    "category": "video",
+    "accepts": ["video"],
+    "input_exts": ["mp4", "mkv", "mov", "avi", "webm"],
+    "output_ext": "{ext}",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": [] }],
+    "options": [],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-i", "{in}", "-an", "-c:v", "copy", "{out}"] }]
+    ],
+    "estimate": "instant",
+    "progress": "ffmpeg_progress",
+    "provenance": "own recipe",
+    "justification": "§3.4 preprocessing: -an drops audio, video is stream-copied."
+  }
+]

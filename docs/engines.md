@@ -87,6 +87,24 @@ An engine that is absent is not an error: its options are simply hidden from
 the UI (design system §3 rules), and golden tests skip it with a printed skip
 line.
 
+### v0.13 recipe visibility (what the probe hides today)
+
+The registry (`assets/recipes/`, 73 recipes) hides — never disables — every
+recipe whose `requires` is not probed:
+
+| Missing / empty | Hidden recipes |
+| --- | --- |
+| Ghostscript | 1 — `pdf.compress` |
+| qpdf | 6 — `pdf.merge`, `pdf.extract.page`, `pdf.rotate`, `pdf.decrypt`, `pdf.repair`, `pdf.linearize` |
+| Poppler | 4 — `pdf.separate.page`, `pdf.to.txt`, `pdf.page.to.png`, `pdf.page.to.jpg` |
+| LibreOffice | 4 — `doc.docx.to.pdf`, `doc.odt.to.pdf`, `pdf.to.docx`, `pdf.to.odt` |
+| Tesseract with **0 languages** | 5 — every `ocr.*` recipe (`requires: any-language` means "the probe found at least one language") |
+| FFmpeg encoder | per recipe — e.g. `image.to.avif` needs `libaom-av1` |
+
+Dropping an engine into `ENGINES_DIR` reveals its recipes on the next probe —
+an engine file's new size/mtime is detected without polling, no restart and no
+code change.
+
 ## Process rules (all engines)
 
 - No shell ever: argv arrays only, `CREATE_NO_WINDOW`.

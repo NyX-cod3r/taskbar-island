@@ -1,0 +1,225 @@
+[
+  {
+    "id": "audio.to.mp3",
+    "title": "MP3",
+    "icon": "audio",
+    "group": "quick",
+    "category": "audio",
+    "accepts": ["audio"],
+    "input_exts": ["wav", "flac", "m4a", "ogg", "opus", "aiff", "wma"],
+    "output_ext": "mp3",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": ["libmp3lame"] }],
+    "options": [
+      { "name": "bitrate", "type": "choice", "label": "Bitrate", "values": ["96", "128", "192", "256", "320"], "default": "192", "unit": "kbps" }
+    ],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-i", "{in}", "-vn", "-c:a", "libmp3lame", "-b:a", "{bitrate}k", "{out}"] }]
+    ],
+    "estimate": "instant",
+    "progress": "ffmpeg_progress",
+    "provenance": "own recipe",
+    "justification": "capability-matrix.md Audio × Audio: libmp3lame is the probed MP3 encoder."
+  },
+  {
+    "id": "audio.to.wav",
+    "title": "WAV",
+    "icon": "audio",
+    "group": "quick",
+    "category": "audio",
+    "accepts": ["audio"],
+    "input_exts": ["mp3", "flac", "m4a", "ogg", "opus", "aiff", "wma"],
+    "output_ext": "wav",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": ["pcm_s16le"] }],
+    "options": [],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-i", "{in}", "-vn", "-c:a", "pcm_s16le", "{out}"] }]
+    ],
+    "estimate": "instant",
+    "progress": "ffmpeg_progress",
+    "provenance": "own recipe",
+    "justification": "capability-matrix.md Audio × Audio: 16-bit PCM, the universally playable WAV."
+  },
+  {
+    "id": "audio.to.flac",
+    "title": "FLAC",
+    "icon": "audio",
+    "group": "quick",
+    "category": "audio",
+    "accepts": ["audio"],
+    "input_exts": ["wav", "mp3", "m4a", "ogg", "opus", "aiff", "wma"],
+    "output_ext": "flac",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": ["flac"] }],
+    "options": [],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-i", "{in}", "-vn", "-c:a", "flac", "{out}"] }]
+    ],
+    "estimate": "instant",
+    "progress": "ffmpeg_progress",
+    "provenance": "own recipe",
+    "justification": "capability-matrix.md Audio × Audio: lossless FLAC encoder, probed."
+  },
+  {
+    "id": "audio.to.m4a",
+    "title": "M4A",
+    "icon": "audio",
+    "group": "quick",
+    "category": "audio",
+    "accepts": ["audio"],
+    "input_exts": ["wav", "mp3", "flac", "ogg", "opus", "aiff", "wma"],
+    "output_ext": "m4a",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": ["aac"] }],
+    "options": [
+      { "name": "bitrate", "type": "choice", "label": "Bitrate", "values": ["96", "128", "192", "256", "320"], "default": "192", "unit": "kbps" }
+    ],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-i", "{in}", "-vn", "-c:a", "aac", "-b:a", "{bitrate}k", "{out}"] }]
+    ],
+    "estimate": "instant",
+    "progress": "ffmpeg_progress",
+    "provenance": "own recipe",
+    "justification": "capability-matrix.md Audio × Audio: AAC in the iPod/M4A muxer."
+  },
+  {
+    "id": "audio.to.ogg",
+    "title": "OGG",
+    "icon": "audio",
+    "group": "more",
+    "category": "audio",
+    "accepts": ["audio"],
+    "input_exts": ["wav", "mp3", "flac", "m4a", "opus", "aiff", "wma"],
+    "output_ext": "ogg",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": ["libvorbis"] }],
+    "options": [
+      { "name": "quality", "type": "slider", "label": "Quality", "min": 0, "max": 10, "default": 5 }
+    ],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-i", "{in}", "-vn", "-c:a", "libvorbis", "-q:a", "{quality}", "{out}"] }]
+    ],
+    "estimate": "instant",
+    "progress": "ffmpeg_progress",
+    "provenance": "own recipe",
+    "justification": "capability-matrix.md Audio × Audio: libvorbis -q:a 0..10 is its documented VBR scale."
+  },
+  {
+    "id": "audio.to.opus",
+    "title": "Opus",
+    "icon": "audio",
+    "group": "more",
+    "category": "audio",
+    "accepts": ["audio"],
+    "input_exts": ["wav", "mp3", "flac", "m4a", "ogg", "aiff", "wma"],
+    "output_ext": "opus",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": ["libopus"] }],
+    "options": [
+      { "name": "bitrate", "type": "choice", "label": "Bitrate", "values": ["64", "96", "128", "192", "256"], "default": "128", "unit": "kbps" }
+    ],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-i", "{in}", "-vn", "-c:a", "libopus", "-b:a", "{bitrate}k", "{out}"] }]
+    ],
+    "estimate": "instant",
+    "progress": "ffmpeg_progress",
+    "provenance": "own recipe",
+    "justification": "capability-matrix.md Audio × Audio: libopus in the Ogg Opus muxer."
+  },
+  {
+    "id": "audio.to.aac",
+    "title": "AAC",
+    "icon": "audio",
+    "group": "more",
+    "category": "audio",
+    "accepts": ["audio"],
+    "input_exts": ["wav", "mp3", "flac", "m4a", "ogg", "opus", "aiff", "wma"],
+    "output_ext": "aac",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": ["aac"] }],
+    "options": [
+      { "name": "bitrate", "type": "choice", "label": "Bitrate", "values": ["96", "128", "192", "256"], "default": "192", "unit": "kbps" }
+    ],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-i", "{in}", "-vn", "-c:a", "aac", "-b:a", "{bitrate}k", "-f", "adts", "{out}"] }]
+    ],
+    "estimate": "instant",
+    "progress": "ffmpeg_progress",
+    "provenance": "own recipe",
+    "justification": "capability-matrix.md Audio × Audio: raw ADTS AAC; -f adts is required because a bare .aac file has no header."
+  },
+  {
+    "id": "audio.to.aiff",
+    "title": "AIFF",
+    "icon": "audio",
+    "group": "more",
+    "category": "audio",
+    "accepts": ["audio"],
+    "input_exts": ["wav", "mp3", "flac", "m4a", "ogg", "opus", "wma"],
+    "output_ext": "aiff",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": ["pcm_s16be"] }],
+    "options": [],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-i", "{in}", "-vn", "-c:a", "pcm_s16be", "{out}"] }]
+    ],
+    "estimate": "instant",
+    "progress": "ffmpeg_progress",
+    "provenance": "own recipe",
+    "justification": "capability-matrix.md Audio × Audio: AIFF is big-endian PCM."
+  },
+  {
+    "id": "audio.compress",
+    "title": "Compress",
+    "icon": "compress",
+    "group": "quick",
+    "category": "audio",
+    "accepts": ["audio"],
+    "input_exts": ["wav", "flac", "m4a", "ogg", "opus", "aiff", "wma"],
+    "output_ext": "mp3",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": ["libmp3lame"] }],
+    "options": [
+      { "name": "bitrate", "type": "choice", "label": "Bitrate", "values": ["64", "96", "128", "192"], "default": "128", "unit": "kbps" }
+    ],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-i", "{in}", "-vn", "-c:a", "libmp3lame", "-b:a", "{bitrate}k", "{out}"] }]
+    ],
+    "estimate": "instant",
+    "progress": "ffmpeg_progress",
+    "provenance": "own recipe",
+    "justification": "§3.4 compress: a fixed lower bitrate is the honest size lever for audio."
+  },
+  {
+    "id": "audio.trim",
+    "title": "Trim",
+    "icon": "trim",
+    "group": "quick",
+    "category": "audio",
+    "accepts": ["audio"],
+    "input_exts": ["mp3", "wav", "flac", "m4a", "ogg", "opus", "aiff"],
+    "output_ext": "{ext}",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": [] }],
+    "options": [
+      { "name": "trim", "type": "time_range", "label": "Range", "default": [0, 30] }
+    ],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-ss", "{trim_start}", "-to", "{trim_end}", "-i", "{in}", "-c", "copy", "{out}"] }]
+    ],
+    "estimate": "instant",
+    "progress": "ffmpeg_progress",
+    "provenance": "own recipe",
+    "justification": "§3.4 trim: input-side -ss/-to with stream copy."
+  },
+  {
+    "id": "audio.normalize",
+    "title": "Normalize",
+    "icon": "audio",
+    "group": "more",
+    "category": "audio",
+    "accepts": ["audio"],
+    "input_exts": ["mp3", "wav", "flac", "m4a", "ogg", "opus", "aiff"],
+    "output_ext": "{ext}",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": [] }],
+    "options": [],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-i", "{in}", "-af", "loudnorm=I=-16:TP=-1.5:LRA=11", "{out}"] }]
+    ],
+    "estimate": "1x realtime",
+    "progress": "ffmpeg_progress",
+    "provenance": "own recipe",
+    "justification": "§3.4 preprocessing: ffmpeg's loudnorm filter at the -16 LUFS streaming target."
+  }
+]
