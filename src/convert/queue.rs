@@ -22,6 +22,7 @@ use std::time::{Duration, Instant};
 use windows::core::HSTRING;
 use windows::Win32::Storage::FileSystem::GetDiskFreeSpaceExW;
 
+use crate::convert::native;
 use crate::engines::ffmpeg;
 use crate::engines::output::{self, Workspace};
 use crate::engines::{
@@ -290,6 +291,13 @@ impl Queue {
     pub fn parallel_jobs(&self) -> usize {
         self.shared.parallel
     }
+
+    /// Nothing queued or running: every worker is blocked on the condvar and
+    /// the queue can be dropped and rebuilt against a new engine matrix.
+    pub fn is_idle(&self) -> bool {
+        let state = self.shared.state.lock().expect("queue state");
+        state.pending.is_empty() && state.running.is_empty() && state.live.is_empty()
+    }
 }
 
 impl Drop for Queue {
@@ -330,6 +338,12 @@ fn worker(shared: Arc<Shared>) {
             }
         };
         let cancel = CancelToken::new();
+        crate::log::log(&format!(
+            "convert.start: {} ({} input{})",
+            job.recipe,
+            job.inputs.len(),
+            if job.inputs.len() == 1 { "" } else { "s" }
+        ));
         {
             let mut state = shared.state.lock().expect("queue state");
             state.running.push(Running {
@@ -396,6 +410,26 @@ fn worker(shared: Arc<Shared>) {
                 error: (!error.cancelled).then_some(error.message),
             },
         };
+        // One line per job, so a "nothing happened" report has a trail and the
+        // E2E can prove the run it drove. Failures keep the engine's own words.
+        match row.state {
+            State::Done => crate::log::log(&format!(
+                "convert.done: {} -> {}",
+                row.recipe,
+                row.output
+                    .as_deref()
+                    .and_then(std::path::Path::file_name)
+                    .map(|name| name.to_string_lossy().into_owned())
+                    .unwrap_or_default()
+            )),
+            State::Failed => crate::log::log(&format!(
+                "convert.failed: {}: {}",
+                row.recipe,
+                row.error.as_deref().unwrap_or_default()
+            )),
+            State::Cancelled => crate::log::log(&format!("convert.cancelled: {}", row.recipe)),
+            _ => {}
+        }
         push_finished(&mut state, row);
         drop(state);
         shared.ready.notify_all();
@@ -527,15 +561,52 @@ fn execute(
     };
 
     let phases = recipe.steps.len().max(1);
+    // A native step delivers its own output (a folder, or several files
+    // beside an archive) instead of leaving one staged file behind.
+    let mut delivered: Option<PathBuf> = None;
     for (phase_index, phase) in recipe.steps.iter().enumerate() {
         for step in phase {
             if cancel.is_cancelled() {
                 return Err(cancelled());
             }
-            let exe = shared
+            // Our own code: no executable to locate, no argv to build, no
+            // watchdog to arm. The operation writes the staged file or puts
+            // its output in place itself.
+            if step.engine == EngineId::Native {
+                let op = step
+                    .native
+                    .as_deref()
+                    .ok_or_else(|| failed("This step names no native operation."))?;
+                match native::run(op, &staged, &job.inputs, cancel) {
+                    Ok(native::Produced::Staged) => {}
+                    Ok(native::Produced::Delivered(path)) => delivered = Some(path),
+                    Err(message) => {
+                        if cancel.is_cancelled() {
+                            return Err(cancelled());
+                        }
+                        return Err(failed(message));
+                    }
+                }
+                continue;
+            }
+            let located = shared
                 .paths
                 .location(step.engine)
                 .ok_or_else(|| failed("The engine for this recipe is not installed."))?;
+            // A family engine (Poppler) points at one member only; a step that
+            // names a sibling tool swaps it in here, once (§3.1 `tool`).
+            let owned;
+            let exe = match &step.tool {
+                Some(tool) => {
+                    let sibling = located.with_file_name(tool);
+                    if !sibling.is_file() {
+                        return Err(failed(format!("{tool} is missing from the engine folder.")));
+                    }
+                    owned = sibling;
+                    &owned
+                }
+                None => located,
+            };
             let mut argv = recipe.build_argv(step, &args).map_err(failed)?;
             if step.engine == EngineId::Ffmpeg && recipe.progress != Progress::None {
                 argv.insert(0, "-nostats".into());
@@ -543,6 +614,22 @@ fn execute(
                 argv.insert(0, "-progress".into());
             }
             let argv: Vec<OsString> = argv.into_iter().map(OsString::from).collect();
+
+            // A step that writes a folder (`folder` set) names the directory
+            // in `produce`; it has to exist before the engine starts, so a
+            // failed run leaves an empty folder behind instead of nothing.
+            let produced = match &step.produce {
+                Some(produce) => {
+                    let path = PathBuf::from(recipe.expand(produce, &args).map_err(failed)?);
+                    if step.folder.is_some() {
+                        fs::create_dir_all(&path).map_err(|error| {
+                            failed(format!("The temp folder couldn't be created: {error}."))
+                        })?;
+                    }
+                    Some(path)
+                }
+                None => None,
+            };
 
             let last_activity = Arc::new(Mutex::new(Instant::now()));
             let watchdog = Watchdog::start(cancel.clone(), last_activity.clone());
@@ -575,19 +662,38 @@ fn execute(
                 Err(error) => return Err(failed(error.to_string())),
             }
 
-            if let Some(produce) = &step.produce {
-                let produced = recipe.expand(produce, &args).map_err(failed)?;
-                let produced = PathBuf::from(produced);
+            if let Some(produced) = &produced {
+                // Split pages, extracted images and rendered slides are a
+                // directory: it is moved beside the input as `name_<word>`
+                // instead of being copied file by file.
+                if step.folder.is_some() {
+                    let empty = fs::read_dir(produced)
+                        .map_err(|error| failed(format!("The output couldn't be read: {error}.")))?
+                        .next()
+                        .is_none();
+                    if empty {
+                        return Err(failed("The engine produced no output."));
+                    }
+                    let label = step.folder.as_deref().unwrap_or("files");
+                    let (path, _) =
+                        output::deliver_folder_named_in(Some(&destination), produced, input, label)
+                            .map_err(failed)?;
+                    delivered = Some(path);
+                    continue;
+                }
                 if !produced.is_file() {
                     return Err(failed("The engine produced no output."));
                 }
-                fs::copy(&produced, &staged)
+                fs::copy(produced, &staged)
                     .map_err(|error| failed(format!("The file couldn't be written: {error}.")))?;
             }
         }
         progress(Some((phase_index + 1) as f32 / phases as f32));
     }
 
+    if let Some(path) = delivered {
+        return Ok(path);
+    }
     if !staged.is_file() {
         return Err(failed("The engine produced no output."));
     }

@@ -13,6 +13,7 @@
 
 use std::fs::{File, OpenOptions};
 use std::io::{BufReader, Read, Seek, SeekFrom, Write};
+#[cfg(test)]
 use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 
@@ -27,19 +28,25 @@ use image::{
 };
 use pdf_writer::{Content, Filter, Finish, Name, Pdf, Rect, Ref};
 
-use crate::design::{self, Color};
 use crate::engines::output::{TargetFormat, Workspace};
+#[cfg(test)]
 use crate::engines::router::{self, Candidate, FallbackFailure};
 use crate::engines::{
-    self, Action, CancelToken, CapabilityTable, DocumentExtract, DocumentFormat, EngineError,
-    EngineId, EnginePaths, FileKind, ImageEdit, ImageFormat, ImageOptimize, Job, JobOutput,
-    Progress, ProgressSink, SheetFormat, Stage,
+    self, Action, CancelToken, EngineError, ImageEdit, ImageFormat, ImageOptimize, Job, JobOutput,
+    Progress, ProgressSink, Stage,
+};
+#[cfg(test)]
+use crate::engines::{
+    CapabilityTable, DocumentExtract, EngineId, EnginePaths, FileKind, SheetFormat,
 };
 
+#[cfg(test)]
 use super::multi;
 
 use super::detect::{self, SourceFormat};
-use super::{MAX_DECODE_BYTES, MAX_FILE_BYTES, MAX_INPUTS, MAX_PIXELS};
+#[cfg(test)]
+use super::MAX_INPUTS;
+use super::{MAX_DECODE_BYTES, MAX_FILE_BYTES, MAX_PIXELS};
 
 #[derive(Debug, Clone)]
 #[allow(dead_code)] // input/format fields feed the Done list (B2).
@@ -101,30 +108,15 @@ pub fn extension(format: ImageFormat) -> &'static str {
     TargetFormat::Image(format).extension()
 }
 
-pub fn badge_color(target: TargetFormat) -> Color {
-    match target {
-        TargetFormat::Image(format) => match format {
-            ImageFormat::Jpeg | ImageFormat::Pdf => design::BADGE_PDF,
-            ImageFormat::Png | ImageFormat::Bmp => design::BADGE_IMAGE,
-            ImageFormat::WebP | ImageFormat::Gif | ImageFormat::Avif => design::BADGE_VIDEO,
-            ImageFormat::Ico => design::BADGE_ARCHIVE,
-            ImageFormat::Tiff => design::BADGE_OTHER,
-        },
-        TargetFormat::Video(_) => design::BADGE_VIDEO,
-        TargetFormat::Audio(_) => design::FILE_AUDIO,
-        // A PDF produced from a document still gets the PDF badge.
-        TargetFormat::Document(DocumentFormat::Pdf) => design::BADGE_PDF,
-        TargetFormat::Document(_) => design::BADGE_DOC,
-        TargetFormat::Sheet(_) | TargetFormat::Present(_) => design::BADGE_DOC,
-    }
-}
-
 /// Optimize keeps the format and writes `_small`; edit writes `_edited`;
 /// convert keeps the plain stem.
 pub fn suffix(action: Action) -> Option<&'static str> {
     engines::output::suffix(action)
 }
 
+/// Kept for the golden/probe harness: the UI picks its output badge from the
+/// recipe's own extension now (`window::ext_badge_color`).
+#[cfg(test)]
 pub fn preview_name(input: &str, action: Action, target: TargetFormat) -> String {
     engines::output::preview_name(Path::new(input), action, target)
 }
@@ -135,6 +127,11 @@ pub fn preview_name(input: &str, action: Action, target: TargetFormat) -> String
 /// per file. A cancelled batch keeps the files it already produced. `progress`
 /// reports per-file boundaries; `on_engine` forwards the running engine's own
 /// stage and fraction.
+///
+/// Test-only since the recipe model: the card enqueues into
+/// [`crate::convert::queue`] instead, and this Action-era batch runner is what
+/// the golden conversions and the engine probe still exercise.
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub fn run_batch(
     inputs: &[String],
@@ -213,6 +210,7 @@ pub fn run_batch(
 
 /// Picks the first working engine from the static route and converts one file.
 /// A non-cancel failure falls through to the next candidate exactly once.
+#[cfg(test)]
 fn run_routed(
     input: &str,
     action: Action,
@@ -272,6 +270,7 @@ fn run_routed(
     Ok(created_from(input, result.value))
 }
 
+#[cfg(test)]
 fn missing_engine(kind: FileKind) -> String {
     if kind == FileKind::Other {
         "This type can't be converted yet.".into()
@@ -280,6 +279,7 @@ fn missing_engine(kind: FileKind) -> String {
     }
 }
 
+#[cfg(test)]
 fn reason_from_failure(failure: FallbackFailure) -> String {
     match failure.error {
         EngineError::Cancelled => "Cancelled.".into(),
@@ -290,6 +290,7 @@ fn reason_from_failure(failure: FallbackFailure) -> String {
     }
 }
 
+#[cfg(test)]
 fn created_from(input: &str, output: JobOutput) -> Created {
     let output_name = output
         .output

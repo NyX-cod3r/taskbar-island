@@ -37,7 +37,7 @@
     "id": "pdf.merge",
     "title": "Merge",
     "icon": "plus",
-    "group": "quick",
+    "group": "more",
     "category": "pdf",
     "accepts": ["pdf"],
     "input_exts": ["pdf"],
@@ -56,7 +56,7 @@
     "id": "pdf.extract.page",
     "title": "Extract page",
     "icon": "pdf",
-    "group": "quick",
+    "group": "more",
     "category": "pdf",
     "accepts": ["pdf"],
     "input_exts": ["pdf"],
@@ -87,7 +87,7 @@
       { "name": "page", "type": "stepper", "label": "Page", "min": 1, "max": 10000, "default": 1 }
     ],
     "steps": [
-      [{ "engine": "poppler", "argv": ["-f", "{page}", "-l", "{page}", "{in}", "{out}"] }]
+      [{ "engine": "poppler", "tool": "pdfseparate.exe", "argv": ["-f", "{page}", "-l", "{page}", "{in}", "{out}"] }]
     ],
     "estimate": "under a second",
     "progress": "none",
@@ -98,7 +98,7 @@
     "id": "pdf.rotate",
     "title": "Rotate",
     "icon": "rotate",
-    "group": "quick",
+    "group": "more",
     "category": "pdf",
     "accepts": ["pdf"],
     "input_exts": ["pdf"],
@@ -204,7 +204,7 @@
     "id": "pdf.page.to.png",
     "title": "Page PNG",
     "icon": "image",
-    "group": "more",
+    "group": "quick",
     "category": "pdf",
     "accepts": ["pdf"],
     "input_exts": ["pdf"],
@@ -215,7 +215,7 @@
       { "name": "dpi", "type": "stepper", "label": "DPI", "min": 72, "max": 600, "default": 150 }
     ],
     "steps": [
-      [{ "engine": "poppler", "argv": ["-png", "-singlefile", "-f", "{page}", "-l", "{page}", "-r", "{dpi}", "{in}", "{out_stem}"] }]
+      [{ "engine": "poppler", "tool": "pdftoppm.exe", "argv": ["-png", "-singlefile", "-f", "{page}", "-l", "{page}", "-r", "{dpi}", "{in}", "{out_stem}"] }]
     ],
     "estimate": "under a second",
     "progress": "none",
@@ -237,7 +237,7 @@
       { "name": "dpi", "type": "stepper", "label": "DPI", "min": 72, "max": 600, "default": 150 }
     ],
     "steps": [
-      [{ "engine": "poppler", "argv": ["-jpeg", "-singlefile", "-f", "{page}", "-l", "{page}", "-r", "{dpi}", "{in}", "{out_stem}"] }]
+      [{ "engine": "poppler", "tool": "pdftoppm.exe", "argv": ["-jpeg", "-singlefile", "-f", "{page}", "-l", "{page}", "-r", "{dpi}", "{in}", "{out_stem}"] }]
     ],
     "estimate": "under a second",
     "progress": "none",
@@ -293,5 +293,78 @@
     "progress": "none",
     "provenance": "own recipe",
     "justification": "capability-matrix.md PDF: the same LibreOffice PDF import into an ODT."
+  },
+  {
+    "id": "pdf.to.md",
+    "title": "Markdown",
+    "icon": "text",
+    "group": "more",
+    "category": "pdf",
+    "accepts": ["pdf"],
+    "input_exts": ["pdf"],
+    "output_ext": "md",
+    "engine": [
+      { "id": "poppler", "score": 100, "requires": [] },
+      { "id": "pandoc", "score": 90, "requires": [] }
+    ],
+    "steps": [
+      [{ "engine": "poppler", "argv": ["{in}", "{tmp_dir}/extracted.txt"] }],
+      [{ "engine": "pandoc", "argv": ["{tmp_dir}/extracted.txt", "-t", "markdown", "-o", "{out}"] }]
+    ],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "options.rs engine_hint names this chain 'Poppler + Pandoc': pdftotext extracts the reading order (no -layout, so paragraphs stay whole) and pandoc's markdown writer formats it. Both engines are listed because both are steps, so §3.1 hides the recipe until each link is installed."
+  },
+  {
+    "id": "pdf.extract.images",
+    "title": "Extract images",
+    "icon": "image",
+    "group": "more",
+    "category": "pdf",
+    "accepts": ["pdf"],
+    "input_exts": ["pdf"],
+    "output_ext": "png",
+    "engine": [{ "id": "poppler", "score": 100, "requires": [] }],
+    "steps": [
+      [
+        {
+          "engine": "poppler",
+          "tool": "pdfimages.exe",
+          "argv": ["-all", "{in}", "{tmp_dir}/images/image"],
+          "produce": "{tmp_dir}/images",
+          "folder": "images"
+        }
+      ]
+    ],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "engines/poppler.rs embedded_images runs `pdfimages -all <pdf> <dir>/image` and delivers that directory as <stem>_images; the step declares the same directory so the queue moves it the same way."
+  },
+  {
+    "id": "pdf.split",
+    "title": "Split pages",
+    "icon": "pdf",
+    "group": "more",
+    "category": "pdf",
+    "accepts": ["pdf"],
+    "input_exts": ["pdf"],
+    "output_ext": "pdf",
+    "engine": [{ "id": "qpdf", "score": 100, "requires": [] }],
+    "steps": [
+      [
+        {
+          "engine": "qpdf",
+          "argv": ["--split-pages", "{in}", "{tmp_dir}/pages/page"],
+          "produce": "{tmp_dir}/pages",
+          "folder": "pages"
+        }
+      ]
+    ],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "engines/qpdf.rs split runs `qpdf --split-pages <pdf> <dir>/page` and delivers the directory as <stem>_pages; the step declares the same directory so the queue moves it the same way."
   }
 ]

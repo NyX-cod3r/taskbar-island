@@ -149,11 +149,12 @@ agreed:
 
 ---
 
-## 5. What was built (v0.13, non-UI layer)
+## 5. What was built (v0.13)
 
-- **Registry** — `src/recipe.rs` + `assets/recipes/*.json` (6 files,
-  **73 recipes**: image 11, video 19, audio 11, document 14, pdf 13, ocr 5;
-  2 `catalog`, 71 `own recipe` each with a justification). Embedded via
+- **Registry** — `src/recipe.rs` + `assets/recipes/*.json` (8 files,
+  **114 recipes**: audio 14, document 20, image 22, ocr 7, pdf 16,
+  presentation 5, spreadsheet 8, video 22; 33 `quick` / 81 `more`,
+  2 `catalog`, 112 `own recipe` each with a justification). Embedded via
   `include_str!`, parsed by the dependency-free `src/json.rs`, and validated
   **twice with identical messages**: build-time (`build.rs::check_recipes()`
   runs before windres) and at runtime (`recipe_schema::validate`).
@@ -182,21 +183,29 @@ agreed:
   watchdog; free-space check; staged `name.tmp-<random>.ext` → first free
   `stem (n).ext` (never overwrites); last 20 finished rows; cancel kills the
   job and leaves the destination untouched.
-- **No UI.** There is no v0.13 `design/` folder, so per the design gate the
-  Convert card was **not** started: the diff touches no `view.rs`, `render.rs`,
-  `window.rs`, `anchor.rs` or `design.rs` line. The queue is UI-agnostic
-  (rows + `Changed` events) and waits for the designer hand-off.
+- **Wired to the card (v0.13 UI slice, no design pass).** The shipped Convert
+  card now takes its tiles from `recipe::Registry` — `Registry::visible` /
+  `Registry::quick` / `Registry::more`, gated by `Recipe::visible` so a recipe
+  whose engine chain cannot run is hidden rather than disabled — and executes
+  through `queue::Queue`, built lazily by `window.rs::ensure_queue()` from the
+  engine snapshot plus the `Parallel jobs` setting. `convert::options.rs` is
+  deleted and the Action-era batch chain survives only behind `#[cfg(test)]`
+  for the golden rows. Nothing here needed a design decision: `design.rs`
+  already carried the Convert geometry with layout assertions (the tab strip
+  is gone, so `CONVERT_OPTIONS_H` is 140 and `CONVERT_STACK_H` follows it),
+  and `render.rs` already draws choice/working/done/failed with a `{}%`
+  readout and Cancel.
 
 ## 6. Measurements vs §3.7 / cost.md
 
-| Budget (§3.7) | Requirement | Measured (2026-12-01) |
+| Budget (§3.7) | Requirement | Measured (2026-12-02, installed 0.13.0) |
 | --- | --- | --- |
-| Recipe data | < 300 KB | **57.6 KB** (6 files, 73 recipes) |
+| Recipe data | < 300 KB | **93,606 bytes (91.4 KB)** — 8 files, 114 recipes |
 | Probe, warm | < 2 s | **8.4 ms** (fingerprint cache hit) |
 | Probe, cold | < 2 s | **4.10 s** — deviation, see §7 |
-| Idle CPU | ~0 % | **0 ms / 10 s** (installed release, settled) |
-| RAM vs v0.12.0 | ≤ +5 MB | private **55.5 MB vs 55.5 MB → +0.0 MB**; WS 80.0 vs 80.2 MB; threads 29 vs 29 |
-| Convert card first paint | < 100 ms single / < 250 ms for 100 | not measurable — UI not built (design gate) |
+| Idle CPU | ~0 % | **15.625 ms / 10 s** = 0.16 % of one core (fresh launch, settled; one clock tick of wake-up, no polling) |
+| RAM vs v0.12.0 | ≤ +5 MB | private **55.5 MB vs 55.5 MB → +0.0 MB**; WS 79.9 vs 80.2 MB; threads 29 vs 29 |
+| Convert card first paint | < 100 ms single / < 250 ms for 100 | wired (`window.rs::ensure_queue()`, tiles from `Registry::quick`/`more`) but **not separately timed** this pass |
 | Compress-to-size (§4) | within 5 % of 8/25/50 MB | **−2.0 % / −2.7 % / −3.0 %** (real two-pass through the queue) |
 
 **Baseline method.** v0.12.0 was built in a temporary git worktree at
@@ -217,12 +226,12 @@ sample of both versions is 0 ms / 10 s.
   LaTeX/wkhtmltopdf/weasyprint engine slot). Markdown→PDF stays reachable via
   the LibreOffice recipes only for formats LibreOffice opens — not `.md`.
 - **Optional ffmpeg preprocessing toggles not authored** (denoise/deinterlace
-  style per-recipe options): they are advanced options whose placement depends
-  on the Convert card design — flagged for the designer hand-off.
+  style per-recipe options): they are advanced options whose placement in the
+  card is decided during the wiring pass, not by any missing design — the card's
+  option rows already exist.
 - **Scanned-PDF rebuild (one page at a time) not authored:** needs a
   render → OCR → rebuild pipeline; its engines (Ghostscript, Tesseract
-  languages) are absent on this machine and the flow needs the options-sheet
-  design.
+  languages) are absent on this machine.
 - **Cancel bug found by §4 and fixed:** a cancel landing during the ffprobe
   duration probe reported `Failed: "The video's duration couldn't be read…"`
   instead of `Cancelled`; `execute` now maps probe-returns-`None` +
@@ -230,23 +239,58 @@ sample of both versions is 0 ms / 10 s.
 - **Licence file name** (agreed in §4): `THIRD_PARTY_LICENSES.md` carries the
   `THIRD_PARTY_NOTICES.md` role; the Filee MIT entry is in place, plus a
   comment atop every file that contains copied code.
+- **Card fill is opaque, not the design system's 95 %.** `design::FLY_FILL_A`
+  went `0.95 → 1.0` after text behind an open card proved readable on the
+  live build (owner call). DWM's acrylic backdrop — the API Start menu and
+  Windows' own flyouts use — was measured and rejected: it floods the whole
+  window *rect* and ignores the window region, which here spans pill + card +
+  shadow halo, and it paints a flat colour rather than a blur, with
+  Transparency effects both off and on. Evidence and the full measurement
+  table: `tools/spike-acrylic/RESULTS.md`. A capture-and-blur fallback (true
+  acrylic, no DWM dependency, at the cost of a transient screen snapshot in
+  memory) was offered and declined in favour of solid; it remains the
+  documented option if real glass is ever wanted.
+- **`pdf.searchable` has no recipe.** It cannot be expressed as one: the
+  Action path in `engines/poppler.rs` rasterises, OCRs and rebuilds the
+  document in a per-page loop, which a recipe's flat `steps` list cannot
+  describe. The recipe was dropped rather than shipped as something that
+  cannot run; `Action::PdfTool(PdfTool::Searchable)` is still there behind
+  `#[cfg(test)]` for the golden row, and the registry instead offers
+  `ocr.image.to.searchable-pdf` (image → searchable PDF) for machines with
+  Poppler + Tesseract languages.
+- **`sheet.to.json` is CSV/TSV only.** It runs the native `csv-to-json` op
+  with `input_exts: ["csv", "tsv"]`, so a real `.xlsx`/`.ods` workbook cannot
+  reach it. A workbook → JSON path needs LibreOffice plus a sheet reader and
+  was not authored.
+- **No recipe-options UI in v0.13.** Recipes run with their defaults. The
+  option machinery is complete and tested — `choice`, `segmented`, `slider`,
+  `stepper`, `toggle`, `size_target`, `time_range`, `text`, `language_multi`,
+  `password`, with `show_if`/`enable_if`, presets and the argv/password rules
+  (§3.8) — but the card's tile grid only ever offers `Recipe` / `More` /
+  `Back`, so none of it is reachable from the UI. This is the largest spec
+  gap in the release and needs its own slice.
+- **Ctrl+drag filename preview is gone with the Action tiles.** The old tile
+  set showed the output name under Ctrl; the recipe tile grid does not
+  reproduce it.
 - **`kamadak-exif` is an unused dependency** — pre-existing at the v0.12.0 tag
   (`image::exif_metadata()` does the work). Left alone this cycle; candidate
   for removal.
-- **`#[allow(dead_code)]` on `recipe`, `recipe_schema` and `queue`** (with
-  explanatory comments, same pattern as the pre-existing `mod engines`): the
-  layer is complete and tested, but nothing outside tests calls it until the
-  Convert UI lands.
 - **Stray `ffmpeg2pass-0.log.mbtree`** at the repo root was deleted (scratch
   from the Step-0 verification runs).
 
-## 8. Gates and stop point (v0.13)
+## 8. Gates and the remaining work (v0.13)
 
-- `cargo test` **379 passed / 0 failed / 2 ignored**; `clippy --all-targets
-  -- -D warnings` **0**; `cargo fmt --check` **0**.
+- `cargo test` **369 passed / 0 failed / 2 ignored**; `clippy --all-targets
+  -- -D warnings` **0**; `cargo fmt --check` **0** (2026-12-02, after the
+  Convert UI slice and the opaque fill).
 - `tools\build.ps1 -Mode Installer` green (manifest gate),
-  `tools\tests\install-smoke.ps1` **8/8 PASS** on the installed 0.13.0.
-- **Stop point: the Convert UI was not started** — no v0.13 `design/` folder
-  exists. The research files go to the designer next; everything non-UI
-  (registry, probe, detection, queue, progress, cancel, naming, tests) is done
-  and gated.
+  `tools\tests\install-smoke.ps1` **8/8 PASS** on the installed 0.13.0, and
+  `tools\tests\ui-smoke.ps1` re-captured 13 card shots into
+  `target\soak\ui\` — the shelf card over live terminal text measures
+  `sd = 0.00` inside the card in both tones (see §7, opaque fill).
+- **The wiring is done.** The card's tiles come from `recipe::Registry`
+  (`visible`/`quick`/`more`), execution goes through `queue::Queue` built by
+  `window.rs::ensure_queue()`, and cancel runs through `cancel_batch()`. What
+  remains for the release is verification, not code: the live Convert
+  end-to-end (seed `shelf.json` → card → tile → output) and the DPI/theme
+  matrix called out in `docs/testing.md`.

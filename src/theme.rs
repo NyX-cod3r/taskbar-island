@@ -532,17 +532,6 @@ impl Theme {
         }
     }
 
-    /// Active segmented-tab pill: rgba(143,166,214,.26) in the dark card.
-    pub fn convert_tab_active(self) -> Color {
-        if self.high_contrast {
-            sys_color(COLOR_HIGHLIGHT)
-        } else if self.dark {
-            design::CONVERT_TAB_ACTIVE
-        } else {
-            design::LIGHT_CONVERT_TAB_ACTIVE
-        }
-    }
-
     pub fn convert_tile_border(self) -> Color {
         if self.high_contrast {
             sys_color(COLOR_WINDOWTEXT)
@@ -751,5 +740,16 @@ mod tests {
         assert!(luma(value) < 0.35, "value text stays readable: {value:?}");
         assert_eq!(theme.text_pill_label(), design::LIGHT_TEXT);
         assert_eq!(theme.pill_fill(), design::black(design::LIGHT_PILL_FILL_A));
+    }
+
+    #[test]
+    fn card_fill_never_lets_the_desktop_through() {
+        // Both taskbar tones: whatever is behind an open card — a document,
+        // a browser, the Start menu — must not be readable through it. The
+        // pill stays translucent by design; the card does not.
+        for taskbar_light in [false, true] {
+            let fill = themed(taskbar_light).fly_fill();
+            assert_eq!(fill.a, 1.0, "card fill must be opaque: {fill:?}");
+        }
     }
 }

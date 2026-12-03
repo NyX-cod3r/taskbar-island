@@ -1,0 +1,134 @@
+[
+  {
+    "id": "present.to.pdf",
+    "title": "PDF",
+    "icon": "document",
+    "group": "quick",
+    "category": "presentation",
+    "accepts": ["presentation"],
+    "input_exts": ["pptx", "ppt", "odp"],
+    "output_ext": "pdf",
+    "engine": [{ "id": "libreoffice", "score": 100, "requires": [] }],
+    "steps": [
+      [
+        {
+          "engine": "libreoffice",
+          "argv": ["--headless", "--norestore", "--convert-to", "pdf:impress_pdf_Export", "--outdir", "{tmp_dir}", "{in}"],
+          "produce": "{tmp_dir}/{in_stem}.pdf"
+        }
+      ]
+    ],
+    "estimate": "3-8 s",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "engines/libreoffice.rs present_filter maps PresentFormat::Pdf to 'pdf:impress_pdf_Export'."
+  },
+  {
+    "id": "present.to.pptx",
+    "title": "PPTX",
+    "icon": "document",
+    "group": "quick",
+    "category": "presentation",
+    "accepts": ["presentation"],
+    "input_exts": ["ppt", "odp"],
+    "output_ext": "pptx",
+    "engine": [{ "id": "libreoffice", "score": 100, "requires": [] }],
+    "steps": [
+      [
+        {
+          "engine": "libreoffice",
+          "argv": ["--headless", "--norestore", "--convert-to", "pptx:Impress MS PowerPoint 2007 XML", "--outdir", "{tmp_dir}", "{in}"],
+          "produce": "{tmp_dir}/{in_stem}.pptx"
+        }
+      ]
+    ],
+    "estimate": "3-8 s",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "engines/libreoffice.rs present_filter maps PresentFormat::Pptx to 'pptx:Impress MS PowerPoint 2007 XML'."
+  },
+  {
+    "id": "present.to.ppt",
+    "title": "PPT",
+    "icon": "document",
+    "group": "more",
+    "category": "presentation",
+    "accepts": ["presentation"],
+    "input_exts": ["pptx", "odp"],
+    "output_ext": "ppt",
+    "engine": [{ "id": "libreoffice", "score": 100, "requires": [] }],
+    "steps": [
+      [
+        {
+          "engine": "libreoffice",
+          "argv": ["--headless", "--norestore", "--convert-to", "ppt:MS PowerPoint 97", "--outdir", "{tmp_dir}", "{in}"],
+          "produce": "{tmp_dir}/{in_stem}.ppt"
+        }
+      ]
+    ],
+    "estimate": "3-8 s",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "engines/libreoffice.rs present_filter maps PresentFormat::Ppt to 'ppt:MS PowerPoint 97'."
+  },
+  {
+    "id": "present.to.odp",
+    "title": "ODP",
+    "icon": "document",
+    "group": "more",
+    "category": "presentation",
+    "accepts": ["presentation"],
+    "input_exts": ["pptx", "ppt"],
+    "output_ext": "odp",
+    "engine": [{ "id": "libreoffice", "score": 100, "requires": [] }],
+    "steps": [
+      [
+        {
+          "engine": "libreoffice",
+          "argv": ["--headless", "--norestore", "--convert-to", "odp", "--outdir", "{tmp_dir}", "{in}"],
+          "produce": "{tmp_dir}/{in_stem}.odp"
+        }
+      ]
+    ],
+    "estimate": "3-8 s",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "engines/libreoffice.rs present_filter maps PresentFormat::Odp to the bare 'odp' filter."
+  },
+  {
+    "id": "present.to.png",
+    "title": "PNG slides",
+    "icon": "image",
+    "group": "more",
+    "category": "presentation",
+    "accepts": ["presentation"],
+    "input_exts": ["pptx", "ppt", "odp"],
+    "output_ext": "png",
+    "engine": [
+      { "id": "libreoffice", "score": 100, "requires": [] },
+      { "id": "poppler", "score": 90, "requires": [] }
+    ],
+    "steps": [
+      [
+        {
+          "engine": "libreoffice",
+          "argv": ["--headless", "--norestore", "--convert-to", "pdf:impress_pdf_Export", "--outdir", "{tmp_dir}", "{in}"],
+          "produce": "{tmp_dir}/{in_stem}.pdf"
+        }
+      ],
+      [
+        {
+          "engine": "poppler",
+          "tool": "pdftoppm.exe",
+          "argv": ["-r", "150", "-png", "{tmp_dir}/{in_stem}.pdf", "{tmp_dir}/slides/slide"],
+          "produce": "{tmp_dir}/slides",
+          "folder": "slides"
+        }
+      ]
+    ],
+    "estimate": "5-15 s",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "options.rs engine_hint names this chain 'via LibreOffice · via Poppler': LibreOffice writes the intermediate PDF (present_filter's Png case is pdf:impress_pdf_Export) and pdftoppm renders it at 150 dpi into a folder the queue delivers as <stem>_slides."
+  }
+]

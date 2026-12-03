@@ -67,22 +67,21 @@ use crate::activities::shelf::{
 use crate::activities::timer::Countdown;
 use crate::anim::{cubic_bezier, Tween};
 use crate::clipboard::{ClipboardRuntime, WM_APP_CLIPBOARD};
-use crate::convert::options::{self, SourceKind, Tab};
+use crate::convert::queue::{Queue, Row as QueueRow, State as QueueState};
 use crate::convert::{self, jobs, shell, Probe, ProbeKind};
-use crate::design::{self, ActivityKind, RectD};
-use crate::engines::{
-    self, Action, CancelToken, CapabilityTable, EngineId, EnginePaths, FileKind, Progress, Stage,
-};
+use crate::design::{self, ActivityKind, Color, RectD};
+use crate::engines::{self, CapabilityTable, EngineId, EnginePaths, EngineSnapshot, Stage};
 use crate::gpu;
+use crate::recipe::{registry, Group, InputKind, Recipe};
 use crate::render::{HitMap, Painter, ProgressVisual, RenderInput, WaveVisual};
 use crate::state::{pill_winner, PillState};
 use crate::theme::Theme;
 use crate::thumb::{ThumbWorker, WM_APP_THUMB};
 use crate::tooltip::{self, TipRequest, TooltipWindow};
 use crate::view::{
-    ActivityView, AlbumArt, Body, ConvertBody, ConvertOptionView, ConvertState, ConvertTabView,
-    DoneView, Element, FlyoutView, IconId, Leading, MusicBody, PillKind, PillView, Subtitle,
-    TileView, ViewModel, WheelAction, WorkingView,
+    ActivityView, AlbumArt, Body, ConvertBody, ConvertOptionView, ConvertState, ConvertTile,
+    DoneView, Element, FlyoutView, IconId, Leading, MusicBody, PillKind, PillView, QueueRowView,
+    Subtitle, TileView, ViewModel, WheelAction, WorkingView,
 };
 
 const CLASS_NAME: windows::core::PCWSTR = w!("TaskbarIsland");
@@ -232,18 +231,6 @@ enum ContentPhase {
     In,
 }
 
-/// Messages the worker sends back. The worker never touches `Surface`; it only
-/// posts `WM_APP_CONVERT`, and the UI thread drains this channel.
-enum ConvertMsg {
-    Progress {
-        done: usize,
-        total: usize,
-    },
-    /// Live stage/fraction from the engine running the current file.
-    Engine(Progress),
-    Finished(jobs::Outcome),
-}
-
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum ConvertPhase {
     Choosing,
@@ -266,21 +253,29 @@ struct ConvertSession {
     /// Header file; the first convertible item, or the first probe when the
     /// whole batch is unsupported.
     primary: usize,
-    /// Tile under the pointer; drives the tip and nothing else.
-    hovered: Option<Action>,
-    /// Active tab in the options strip.
-    tab: Tab,
+    /// Tile under the pointer; drives the tip, the Ctrl+drag ring and nothing
+    /// else.
+    hovered: Option<ConvertTile>,
     phase: ConvertPhase,
-    action: Option<Action>,
+    /// Badge of what the running job writes (`"MP4"`), from the recipe.
+    target: Option<String>,
+    /// §6: which page the grid shows — `0` is the quick row, `1..` are pages
+    /// of the `more` list. The list is longer than the grid for image and
+    /// video, so it pages instead of silently dropping the tail.
+    more_page: usize,
+    /// Queue row ids of this run; the card only ever reports on its own batch.
+    batch: Vec<u64>,
+    /// The paths each of those rows was given, index for index: one path for
+    /// a per-file recipe, the whole selection for a whole-selection one.
+    batch_inputs: Vec<Vec<String>>,
     started: Instant,
     /// Eased 0..=100 shown in the header.
     percent: f32,
-    /// Engine-reported fraction within the current file, when it has one.
+    /// Unfinished progress of the batch: the sum of the running rows' own
+    /// fractions, so several concurrent jobs add up to one honest bar.
     fraction: Option<f32>,
     /// Reading/converting/saving; drives the three stage dots.
     stage: Stage,
-    rx: Option<Receiver<ConvertMsg>>,
-    cancel: CancelToken,
     outcome: Option<jobs::Outcome>,
     done_deadline: Option<Instant>,
     done_paused_at: Option<Instant>,
@@ -307,15 +302,15 @@ impl ConvertSession {
             convertible,
             primary,
             hovered: None,
-            tab: Tab::ConvertTo,
             phase: ConvertPhase::Choosing,
-            action: None,
+            target: None,
+            more_page: 0,
+            batch: Vec::new(),
+            batch_inputs: Vec::new(),
             started: now,
             percent: 0.0,
             fraction: None,
             stage: Stage::Reading,
-            rx: None,
-            cancel: CancelToken::new(),
             outcome: None,
             done_deadline: None,
             done_paused_at: None,
@@ -333,15 +328,15 @@ impl ConvertSession {
             convertible: Vec::new(),
             primary: 0,
             hovered: None,
-            tab: Tab::ConvertTo,
             phase: ConvertPhase::Choosing,
-            action: None,
+            target: None,
+            more_page: 0,
+            batch: Vec::new(),
+            batch_inputs: Vec::new(),
             started: now,
             percent: 0.0,
             fraction: None,
             stage: Stage::Reading,
-            rx: None,
-            cancel: CancelToken::new(),
             outcome: None,
             done_deadline: None,
             done_paused_at: None,
@@ -359,10 +354,6 @@ impl ConvertSession {
             self.phase,
             ConvertPhase::Working { .. } | ConvertPhase::Done
         )
-    }
-
-    fn cancel(&self) {
-        self.cancel.cancel();
     }
 
     fn finish(&mut self, outcome: jobs::Outcome, now: Instant) {
@@ -391,7 +382,6 @@ impl ConvertSession {
             self.done_deadline =
                 Some(now + Duration::from_millis(design::CONVERT_COUNTDOWN_MS as u64));
         }
-        self.rx = None;
         self.outcome = Some(outcome);
     }
 
@@ -627,6 +617,11 @@ struct Surface {
     /// Executable locations matching that matrix; cloned per conversion so the
     /// worker never holds the engine lock.
     engine_paths: EnginePaths,
+    /// §3.5 job queue. The workers own every conversion; the card renders
+    /// `Queue::rows` and never touches a worker. It is created with the
+    /// matrix the card is showing and restarted whenever it goes idle, so an
+    /// engine installed after launch is picked up without a restart.
+    queue: Option<convert::queue::Queue>,
     /// Tile indices gathered with Ctrl+click; a drag from any of them takes all.
     shelf_selected: Vec<usize>,
     /// Press origin of the tile under the button, used to detect a drag-out.
@@ -2288,12 +2283,8 @@ extern "system" fn wnd_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LP
                                     surface.begin_close_flyout(Instant::now());
                                     None
                                 }
-                                Element::ConvertOption(action) => {
-                                    surface.choose_convert(action);
-                                    None
-                                }
-                                Element::ConvertTab(tab) => {
-                                    surface.select_convert_tab(tab);
+                                Element::ConvertTile(tile) => {
+                                    surface.choose_tile(tile);
                                     None
                                 }
                                 Element::ConvertCancel => {
@@ -2427,10 +2418,10 @@ extern "system" fn wnd_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LP
                                 // The card is already up under the drag;
                                 // the drop only decides the option.
                                 surface.drag_convert = false;
-                                if let Some(Element::ConvertOption(choice)) =
+                                if let Some(Element::ConvertTile(tile)) =
                                     surface.hit_pointer_at_screen(px, py)
                                 {
-                                    surface.choose_convert(choice);
+                                    surface.choose_tile(tile);
                                 }
                             } else {
                                 surface.start_convert(paths, Instant::now());
@@ -2485,7 +2476,7 @@ extern "system" fn wnd_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LP
                         let (px, py) = unpack_point(lparam);
                         let hover = surface
                             .hit_pointer_at_screen(px, py)
-                            .filter(|element| matches!(element, Element::ConvertOption(_)));
+                            .filter(|element| matches!(element, Element::ConvertTile(_)));
                         surface.set_hover(hover, Instant::now());
                     }
                     _ => {}
@@ -3243,6 +3234,7 @@ impl Surface {
             convert: None,
             caps: engine_snapshot.capabilities,
             engine_paths: engine_snapshot.paths,
+            queue: None,
             shelf_selected: Vec::new(),
             shelf_press: None,
             shelf_dragging: false,
@@ -3457,13 +3449,17 @@ impl Surface {
         let snapshot = engines::snapshot();
         self.caps = snapshot.capabilities;
         self.engine_paths = snapshot.paths;
+        // The queue holds the matrix it was started with; an idle one is
+        // cheap to rebuild, a busy one keeps its workers and their jobs.
+        if self.queue.as_ref().is_some_and(Queue::is_idle) {
+            self.queue = None;
+        }
         let next = ConvertSession::from_paths(&paths, now);
         let Some(next) = next else {
             return;
         };
-        if let Some(previous) = &self.convert {
-            previous.cancel();
-        }
+        // A new drop replaces the old card: stop what it was running first.
+        self.cancel_batch();
         self.convert = Some(next);
         self.shelf_hover = false;
         self.view.overlay_pill = None;
@@ -3549,9 +3545,7 @@ impl Surface {
         {
             return;
         }
-        if let Some(previous) = &self.convert {
-            previous.cancel();
-        }
+        self.cancel_batch();
         self.convert = Some(ConvertSession::waiting(now));
         self.drag_waiting = true;
         self.drag_convert = false;
@@ -3564,9 +3558,7 @@ impl Surface {
     }
 
     fn end_convert(&mut self) {
-        if let Some(session) = &self.convert {
-            session.cancel();
-        }
+        self.cancel_batch();
         self.convert_accepts.store(false, Ordering::Relaxed);
         if self.convert.take().is_some() {
             self.stop_convert_timer();
@@ -3574,106 +3566,189 @@ impl Surface {
         }
     }
 
-    /// A tile on the Convert page was clicked.
-    fn choose_convert(&mut self, action: Action) {
+    /// A tile on the Convert page was clicked: flip the §6 page, or start the
+    /// recipe the tile names.
+    fn choose_tile(&mut self, tile: ConvertTile) {
+        if matches!(tile, ConvertTile::More | ConvertTile::Back) {
+            let Some(session) = self.convert.as_mut() else {
+                return;
+            };
+            if session.phase != ConvertPhase::Choosing {
+                return;
+            }
+            // §6: the `more` list pages because it is longer than the grid.
+            // `More` walks forward, `Back` walks home (page 0 is the quick
+            // row), so no recipe is ever left off the card.
+            let next = if matches!(tile, ConvertTile::More) {
+                session.more_page.saturating_add(1)
+            } else {
+                session.more_page.saturating_sub(1)
+            };
+            if session.more_page == next {
+                return;
+            }
+            session.more_page = next;
+            session.hovered = None;
+            self.show_convert();
+            return;
+        }
+        let ConvertTile::Recipe(index) = tile else {
+            return;
+        };
         let Some(session) = self.convert.as_ref() else {
             return;
         };
         if session.phase != ConvertPhase::Choosing || session.convertible.is_empty() {
             return;
         }
-        // A dimmed tile (§5 rule 3) only explains itself in its tip; it
-        // never starts a job the selection can't satisfy.
-        if options::needs_hint(action, session.convertible.len()).is_some() {
-            return;
-        }
-        let kind = card_kind(session);
-        if !options::action_available(kind, action, &self.caps) {
-            return;
-        }
-        self.begin_conversion(action);
-    }
-
-    /// Switch the options strip to another tab.
-    fn select_convert_tab(&mut self, tab: Tab) {
-        let Some(session) = self.convert.as_mut() else {
+        let slots = convert_slots(session, &self.caps);
+        let Some(TileSlot::Recipe(recipe)) = slots.get(index as usize) else {
             return;
         };
-        if session.phase != ConvertPhase::Choosing || session.tab == tab {
+        // A dimmed tile (§5 rule 3) only explains itself in its tip; it never
+        // starts a job the selection can't satisfy.
+        let selected = session.convertible.len();
+        if usize::try_from(recipe.min_inputs).unwrap_or(1) > selected {
             return;
         }
-        session.tab = tab;
-        session.hovered = None;
-        self.show_convert();
+        let recipe_id = recipe.id.clone();
+        self.begin_conversion(&recipe_id);
     }
 
-    fn begin_conversion(&mut self, action: Action) {
+    /// §3.5: hands the batch to the queue. One job carries every input when
+    /// the recipe consumes the selection as a whole (ZIP, images-to-PDF);
+    /// otherwise each input gets its own job so they can run in parallel.
+    fn begin_conversion(&mut self, recipe_id: &str) {
         let now = Instant::now();
-        let hwnd_raw = self.hwnd.0 as isize;
-        let Some(session) = self.convert.as_mut() else {
+        let Some(recipe) = registry().by_id(recipe_id).cloned() else {
             return;
         };
-        let inputs: Vec<String> = session
-            .convertible
-            .iter()
-            .filter_map(|index| session.probes.get(*index).map(|probe| probe.path.clone()))
-            .collect();
+        let inputs: Vec<String> = {
+            let Some(session) = self.convert.as_ref() else {
+                return;
+            };
+            session
+                .convertible
+                .iter()
+                .filter_map(|index| session.probes.get(*index))
+                .filter(|probe| recipe.reads(probe_ext(probe).as_deref()))
+                .map(|probe| probe.path.clone())
+                .collect()
+        };
         if inputs.is_empty() {
             return;
         }
-        let total = inputs.len();
-        let (tx, rx) = mpsc::channel();
+        // §6: the badge names the recipe's own output, not an Action's target.
+        let target = if recipe.output_ext == "{ext}" {
+            std::path::Path::new(&inputs[0])
+                .extension()
+                .map(|ext| ext.to_string_lossy().to_ascii_uppercase())
+                .unwrap_or_default()
+        } else {
+            recipe.output_ext.to_ascii_uppercase()
+        };
+        let destination = std::path::Path::new(&inputs[0])
+            .parent()
+            .map(std::path::Path::to_path_buf)
+            .unwrap_or_else(|| std::path::PathBuf::from("."));
+        // A whole-selection recipe needs the whole selection, not a subset.
+        let whole = recipe.steps.iter().flatten().any(|step| {
+            step.engine == EngineId::Native
+                && matches!(
+                    step.native.as_deref(),
+                    Some("zip-create") | Some("images-to-pdf")
+                )
+        });
+        if whole && inputs.len() < recipe.min_inputs as usize {
+            return;
+        }
+
+        let queue = match self.ensure_queue() {
+            Ok(queue) => queue,
+            Err(error) => {
+                crate::log::log(&format!("convert.queue failed: {error}"));
+                return;
+            }
+        };
+        let groups: Vec<Vec<String>> = if whole {
+            vec![inputs]
+        } else {
+            inputs.into_iter().map(|input| vec![input]).collect()
+        };
+        let mut batch = Vec::with_capacity(groups.len());
+        let mut batch_inputs = Vec::with_capacity(groups.len());
+        for group in groups {
+            let paths: Vec<std::path::PathBuf> =
+                group.iter().map(std::path::PathBuf::from).collect();
+            match queue.enqueue(&recipe.id, paths, destination.clone(), Vec::new()) {
+                Ok(id) => {
+                    batch.push(id);
+                    batch_inputs.push(group);
+                }
+                Err(error) => {
+                    crate::log::log(&format!("convert.enqueue failed: {error}"));
+                }
+            }
+        }
+        if batch.is_empty() {
+            return;
+        }
+
+        let Some(session) = self.convert.as_mut() else {
+            return;
+        };
         session.phase = ConvertPhase::Working {
             done: 0,
-            total,
+            total: batch.len(),
             cancelling: false,
         };
-        session.action = Some(action);
+        session.batch = batch;
+        session.batch_inputs = batch_inputs;
+        session.target = Some(target);
         session.started = now;
         session.percent = 0.0;
         session.fraction = None;
         session.stage = Stage::Reading;
-        session.rx = Some(rx);
-        session.cancel = CancelToken::new();
+        session.hovered = None;
         session.outcome = None;
         session.failure = None;
         session.done_deadline = None;
         session.done_paused_at = None;
-        let cancel = session.cancel.clone();
-        let caps = self.caps.clone();
-        let paths = self.engine_paths.clone();
-        // OCR jobs need a language; the router has already checked that one is
-        // installed, so the first installed language is the choice.
-        let language = matches!(action, Action::ImageOcr(_))
-            .then(|| caps.get(EngineId::Tesseract).ocr_languages.first().cloned())
-            .flatten();
-
-        std::thread::spawn(move || {
-            let outcome = jobs::run_batch(
-                &inputs,
-                action,
-                language.as_deref(),
-                &caps,
-                &paths,
-                &cancel,
-                &mut |done, total, _name| {
-                    let _ = tx.send(ConvertMsg::Progress { done, total });
-                    post_convert(hwnd_raw);
-                },
-                &mut |_done, _total, progress| {
-                    let _ = tx.send(ConvertMsg::Engine(progress));
-                    post_convert(hwnd_raw);
-                },
-            );
-            let _ = tx.send(ConvertMsg::Finished(outcome));
-            post_convert(hwnd_raw);
-        });
 
         // SAFETY: the timer id belongs to this window.
         unsafe {
             SetTimer(Some(self.hwnd), CONVERT_TIMER_ID, 33, None);
         }
         self.show_convert();
+    }
+
+    /// The §3.5 queue, created on first use from the matrix the card is
+    /// showing. Its change events wake the card; the workers never touch
+    /// `Surface`.
+    fn ensure_queue(&mut self) -> std::result::Result<&Queue, String> {
+        if self.queue.is_none() {
+            let snapshot = EngineSnapshot {
+                capabilities: self.caps.clone(),
+                paths: self.engine_paths.clone(),
+            };
+            let parallel = crate::settings::Settings::load().parallel_jobs;
+            let (queue, events) = Queue::start(snapshot, parallel);
+            let hwnd_raw = self.hwnd.0 as isize;
+            if let Err(error) = std::thread::Builder::new()
+                .name("taskbar-island-convert-events".into())
+                .spawn(move || {
+                    while events.recv().is_ok() {
+                        post_convert(hwnd_raw);
+                    }
+                })
+            {
+                return Err(error.to_string());
+            }
+            self.queue = Some(queue);
+        }
+        self.queue
+            .as_ref()
+            .ok_or_else(|| "queue unavailable".to_string())
     }
 
     fn stop_convert_timer(&self) {
@@ -3705,44 +3780,115 @@ impl Surface {
         }
     }
 
-    /// Drains worker messages. Called on the UI thread only.
+    /// Reads the queue and maps this batch's rows onto the card. Called on the
+    /// UI thread only, once per queue change event; the workers never touch
+    /// `Surface`.
     fn apply_convert_messages(&mut self) {
+        let Some(rows) = self.queue.as_ref().map(Queue::rows) else {
+            return;
+        };
         let now = Instant::now();
-        let mut finished = false;
+        let mut changed = false;
         if let Some(session) = self.convert.as_mut() {
-            let mut messages = Vec::new();
-            if let Some(rx) = &session.rx {
-                while let Ok(message) = rx.try_recv() {
-                    messages.push(message);
+            if session.batch.is_empty() {
+                return;
+            }
+            let mut batch: Vec<(usize, &QueueRow)> = Vec::with_capacity(session.batch.len());
+            for (position, id) in session.batch.iter().enumerate() {
+                if let Some(row) = rows.iter().find(|row| row.id == *id) {
+                    batch.push((position, row));
                 }
             }
-            for message in messages {
-                match message {
-                    ConvertMsg::Progress { done, total } => {
-                        if let ConvertPhase::Working {
-                            done: current,
-                            total: expected,
-                            ..
-                        } = &mut session.phase
-                        {
-                            *current = done;
-                            *expected = total;
+            if batch.is_empty() {
+                return;
+            }
+            let total = session.batch.len();
+            let done = batch
+                .iter()
+                .filter(|(_, row)| row.state.is_finished())
+                .count();
+            if done < total {
+                // §3.5: one honest bar over every live row of this batch.
+                let running: Vec<&QueueRow> = batch
+                    .iter()
+                    .map(|(_, row)| *row)
+                    .filter(|row| !row.state.is_finished())
+                    .collect();
+                let fraction: f32 = running.iter().map(|row| row.fraction.unwrap_or(0.0)).sum();
+                session.stage = if running.iter().any(|row| row.state == QueueState::Queued) {
+                    Stage::Reading
+                } else {
+                    Stage::Converting
+                };
+                session.fraction = Some(fraction);
+                if matches!(session.phase, ConvertPhase::Choosing) {
+                    session.phase = ConvertPhase::Working {
+                        done,
+                        total,
+                        cancelling: false,
+                    };
+                } else if let ConvertPhase::Working {
+                    done: current,
+                    total: expected,
+                    ..
+                } = &mut session.phase
+                {
+                    *current = done;
+                    *expected = total;
+                }
+                changed = true;
+            } else if matches!(session.phase, ConvertPhase::Working { .. }) {
+                // Every row of this batch is finished: synthesise the outcome
+                // the Done and Failed cards are built from.
+                let mut outcome = jobs::Outcome::default();
+                for (position, row) in &batch {
+                    let paths = session
+                        .batch_inputs
+                        .get(*position)
+                        .cloned()
+                        .unwrap_or_default();
+                    let input = paths.first().cloned().unwrap_or_default();
+                    let input_bytes: u64 = paths
+                        .iter()
+                        .map(|path| std::fs::metadata(path).map(|meta| meta.len()).unwrap_or(0))
+                        .sum();
+                    match row.state {
+                        QueueState::Done => {
+                            let output = row.output.clone().unwrap_or_default();
+                            let output_bytes = std::fs::metadata(&output)
+                                .map(|meta| meta.len())
+                                .unwrap_or(0);
+                            outcome.created.push(jobs::Created {
+                                input,
+                                input_name: row.input_name.clone(),
+                                output_name: output
+                                    .file_name()
+                                    .map(|name| name.to_string_lossy().into_owned())
+                                    .unwrap_or_default(),
+                                output,
+                                format: None,
+                                text: None,
+                                note: None,
+                                input_bytes,
+                                output_bytes,
+                            });
                         }
-                        session.fraction = None;
-                        session.stage = Stage::Reading;
-                    }
-                    ConvertMsg::Engine(progress) => {
-                        session.fraction = progress.fraction;
-                        session.stage = progress.stage;
-                    }
-                    ConvertMsg::Finished(outcome) => {
-                        session.finish(outcome, now);
-                        finished = true;
+                        QueueState::Cancelled => outcome.cancelled = true,
+                        _ => outcome.failed.push(jobs::Failure {
+                            input,
+                            input_name: row.input_name.clone(),
+                            reason: row
+                                .error
+                                .clone()
+                                .unwrap_or_else(|| "This file couldn't be converted.".into()),
+                        }),
                     }
                 }
+                session.finish(outcome, now);
+                changed = true;
             }
         }
-        if finished {
+        if changed {
             self.show_convert();
             self.sync_convert_timer();
         }
@@ -3762,9 +3908,12 @@ impl Surface {
                     let estimate = ((done as f32 + (elapsed / (1.4 * total)).min(1.0)) / total
                         * 90.0)
                         .min(90.0);
-                    let measured = session
-                        .fraction
-                        .map(|fraction| (done as f32 + fraction.clamp(0.0, 1.0)) / total * 100.0);
+                    // `fraction` is the sum of the live rows' own progress,
+                    // so several concurrent jobs add up to one honest bar.
+                    let measured = session.fraction.map(|fraction| {
+                        let left = (total - done as f32).max(0.0);
+                        (done as f32 + fraction.clamp(0.0, left)) / total * 100.0
+                    });
                     let target = measured.unwrap_or(estimate).min(99.0);
                     if session.percent < target {
                         session.percent = (session.percent + 1.1).min(target);
@@ -3805,11 +3954,25 @@ impl Surface {
         repaint
     }
 
+    /// Stops every row of the card's own batch. The queue owns the real
+    /// tokens: pending rows are dropped, running ones are killed with their
+    /// whole process tree (§3.5).
+    fn cancel_batch(&self) {
+        let Some(queue) = self.queue.as_ref() else {
+            return;
+        };
+        let Some(session) = self.convert.as_ref() else {
+            return;
+        };
+        for id in &session.batch {
+            queue.cancel(*id);
+        }
+    }
+
     fn cancel_conversion(&mut self) {
         let mut changed = false;
         if let Some(session) = self.convert.as_mut() {
             if matches!(session.phase, ConvertPhase::Working { .. }) {
-                session.cancel.cancel();
                 if let ConvertPhase::Working { cancelling, .. } = &mut session.phase {
                     *cancelling = true;
                 }
@@ -3817,6 +3980,7 @@ impl Surface {
             }
         }
         if changed {
+            self.cancel_batch();
             self.show_convert();
         }
     }
@@ -3864,22 +4028,6 @@ impl Surface {
     }
 
     fn show_convert(&mut self) {
-        // Keep the active tab inside the set this file can actually offer.
-        if self
-            .convert
-            .as_ref()
-            .is_some_and(|session| !session.waiting)
-        {
-            let caps = self.caps.clone();
-            if let Some(session) = self.convert.as_mut() {
-                let kind = card_kind(session);
-                let sources = source_kinds(session);
-                let tabs = options::tabs(kind, &caps, &sources);
-                if !tabs.is_empty() && !tabs.contains(&session.tab) {
-                    session.tab = tabs[0];
-                }
-            }
-        }
         let Some(session) = &self.convert else {
             return;
         };
@@ -3918,8 +4066,6 @@ impl Surface {
                         icon: IconId::Convert,
                         thumb: None,
                         stacked: false,
-                        tabs: Vec::new(),
-                        active_tab: Tab::ConvertTo,
                         options: Vec::new(),
                         drag_target: None,
                         hint: String::new(),
@@ -3933,79 +4079,18 @@ impl Surface {
         let Some(primary) = session.probes.get(session.primary) else {
             return;
         };
-        let mut title = if count == 1 {
+        let title = if count == 1 {
             primary.name.clone()
         } else {
             format!("{count} files")
         };
-        // While a Ctrl+drag hovers a tile, the header previews the very name
-        // the drop will write.
-        if self.drag_convert {
-            if let Some(action) = session.hovered {
-                if let Some(format) = engines::output::target_for(action, primary.format()) {
-                    title = format!(
-                        "\u{2192} {}",
-                        jobs::preview_name(&primary.path, action, format)
-                    );
-                }
-            }
-        }
-
-        // Everything the card may offer lives in the options table; the card
-        // only maps the visible rows into view data. Two or more convertible
-        // files open the Several-files card — except an all-PDF selection,
-        // which keeps the PDF card and its tools.
-        let kind = card_kind(session);
-        let sources = source_kinds(session);
-        let all_tabs: Vec<ConvertTabView> = options::tabs(kind, &self.caps, &sources)
-            .into_iter()
-            .map(|tab| ConvertTabView {
-                tab,
-                label: tab.label().to_string(),
-            })
-            .collect();
-        let active_tab = all_tabs
-            .iter()
-            .find(|tab| tab.tab == session.tab)
-            .or_else(|| all_tabs.first())
-            .map(|tab| tab.tab)
-            .unwrap_or(Tab::ConvertTo);
-        // §5: the strip is pointless with a single tab (Spreadsheet,
-        // Presentation and Several files ship one; a missing engine can
-        // collapse any other card too). The grid then takes the strip's
-        // space — the active tab still comes from the full list above.
-        let tabs: Vec<ConvertTabView> = if options::tab_strip_hidden(kind, &self.caps, &sources) {
-            Vec::new()
-        } else {
-            all_tabs
-        };
-        // §5 rule 3: a tile that needs more input than the session has is
-        // drawn at 40 % and its tip says what is missing.
-        let selected = session.convertible.len();
-        let grid_options: Vec<ConvertOptionView> =
-            options::options(kind, active_tab, &self.caps, &sources)
-                .into_iter()
-                .map(|def| ConvertOptionView {
-                    action: def.action,
-                    format: def.format.map(str::to_string),
-                    icon: if def.format.is_some() {
-                        None
-                    } else {
-                        Some(def.icon)
-                    },
-                    label: def.label.to_string(),
-                    needs: def
-                        .action
-                        .is_some_and(|action| options::needs_hint(action, selected).is_some()),
-                })
-                .collect();
+        // §6: the grid is the recipe list for this batch — the Quick row, or
+        // the `more` list when the page switch has been pressed. Rebuilt from
+        // the registry every frame, so the tile index is the whole address.
+        let grid_options: Vec<ConvertOptionView> = convert_tiles(session, &self.caps);
 
         let state = match session.phase {
             ConvertPhase::Working { .. } => {
-                let action = session
-                    .action
-                    .unwrap_or(Action::ImageConvert(engines::ImageFormat::Png));
-                let target = engines::output::target_for(action, primary.format());
                 let cancelling = matches!(
                     session.phase,
                     ConvertPhase::Working {
@@ -4013,12 +4098,13 @@ impl Surface {
                         ..
                     }
                 );
-                let target_badge = target
-                    .map(|format| format.label().to_string())
-                    .unwrap_or_default();
-                let target_color = target
-                    .map(jobs::badge_color)
-                    .unwrap_or_else(|| self.theme.shelf_color());
+                // §6: the target badge is the recipe's own output extension.
+                let target_badge = session.target.clone().unwrap_or_default();
+                let target_color = if target_badge.is_empty() {
+                    self.theme.shelf_color()
+                } else {
+                    ext_badge_color(&target_badge.to_ascii_lowercase())
+                };
                 let stage = session.stage.index();
                 ConvertState::Working(WorkingView {
                     percent: session.percent.round().clamp(0.0, 100.0) as u8,
@@ -4028,6 +4114,7 @@ impl Surface {
                     target_color,
                     stage,
                     cancelling,
+                    rows: batch_rows(session, self.queue.as_ref()),
                 })
             }
             ConvertPhase::Done => {
@@ -4158,8 +4245,6 @@ impl Surface {
                     icon: primary.icon(),
                     thumb: None,
                     stacked: count > 1,
-                    tabs: if is_grid { tabs } else { Vec::new() },
-                    active_tab,
                     options: if is_grid { grid_options } else { Vec::new() },
                     drag_target,
                     hint,
@@ -5875,13 +5960,13 @@ impl Surface {
         // a new hover target restarts the 450 ms (spec 7).
         self.sync_clip_preview(now);
         if self.convert.is_some() {
-            let action = match hover {
-                Some(Element::ConvertOption(action)) => Some(action),
+            let tile = match hover {
+                Some(Element::ConvertTile(tile)) => Some(tile),
                 _ => None,
             };
             let changed = match self.convert.as_mut() {
-                Some(session) if session.hovered != action => {
-                    session.hovered = action;
+                Some(session) if session.hovered != tile => {
+                    session.hovered = tile;
                     true
                 }
                 _ => false,
@@ -6013,9 +6098,7 @@ impl Surface {
         if current == Some(kind) {
             return;
         }
-        if let Some(session) = &self.convert {
-            session.cancel();
-        }
+        self.cancel_batch();
         self.convert = None;
         self.convert_accepts.store(false, Ordering::Relaxed);
         self.stop_convert_timer();
@@ -6157,8 +6240,7 @@ impl Surface {
                 | Element::ConvertCopy
                 | Element::ConvertUndo
                 | Element::ConvertStage(_)
-                | Element::ConvertTab(_)
-                | Element::ConvertOption(_)
+                | Element::ConvertTile(_)
                 | Element::MusicPlay
                 | Element::MusicPrev
                 | Element::MusicNext
@@ -6326,21 +6408,20 @@ impl Surface {
             Element::ConvertStage(0) => text("Reading"),
             Element::ConvertStage(1) => text("Converting"),
             Element::ConvertStage(_) => text("Saving"),
-            Element::ConvertTab(tab) => text(tab.label()),
-            Element::ConvertOption(action) => {
-                let title = options::label_for(action)?;
-                let session = self.convert.as_ref();
-                let selected = session.map_or(0, |session| session.convertible.len());
-                // §5 rule 3: a dimmed tile's tip says what is missing instead
-                // of which engine would run it.
-                if let Some(need) = options::needs_hint(action, selected) {
-                    return Some((title.to_string(), Some(need)));
+            Element::ConvertTile(tile) => match tile {
+                ConvertTile::More => text("More"),
+                ConvertTile::Back => text("Back"),
+                ConvertTile::Recipe(index) => {
+                    let session = self.convert.as_ref()?;
+                    let tiles = convert_tiles(session, &self.caps);
+                    let option = tiles.get(index as usize)?;
+                    // §5 rule 3: a dimmed tile's tip says what is missing.
+                    Some((
+                        option.label.clone(),
+                        option.needs.map(|min| format!("Needs {min} files or more")),
+                    ))
                 }
-                let hint = session.and_then(|session| {
-                    options::engine_hint(card_kind(session), action, &self.caps)
-                });
-                Some((title.to_string(), hint))
-            }
+            },
             Element::MusicPlay => text(
                 if self
                     .media_snapshot
@@ -7217,9 +7298,7 @@ impl Surface {
         // queued paste finally gets its chance (spec 3.2).
         self.disarm_clip_clear();
         self.flush_pending_paste();
-        if let Some(session) = &self.convert {
-            session.cancel();
-        }
+        self.cancel_batch();
         self.convert = None;
         self.convert_accepts.store(false, Ordering::Relaxed);
         self.stop_convert_timer();
@@ -8261,54 +8340,236 @@ fn done_remaining(session: &ConvertSession, now: Instant) -> Duration {
     deadline.saturating_duration_since(session.done_paused_at.unwrap_or(now))
 }
 
-/// Coarse source class the option table is keyed by.
-fn file_kind(probe: &Probe) -> FileKind {
+/// The §3.2 input class of a probe: what the recipe registry keys on.
+fn input_kind(probe: &Probe) -> InputKind {
     match probe.kind {
-        ProbeKind::Image(_) => FileKind::Image,
-        ProbeKind::Video(_) => FileKind::Video,
-        ProbeKind::Audio(_) => FileKind::Audio,
-        ProbeKind::Document(_) => FileKind::Document,
-        ProbeKind::Pdf => FileKind::Pdf,
-        ProbeKind::Sheet(_) => FileKind::Spreadsheet,
-        ProbeKind::Present(_) => FileKind::Presentation,
-        // A ZIP archive opens the Document card (§2.9).
-        ProbeKind::Zip => FileKind::Document,
-        _ => FileKind::Other,
+        ProbeKind::Image(_) => InputKind::Image,
+        ProbeKind::Video(_) => InputKind::Video,
+        ProbeKind::Audio(_) => InputKind::Audio,
+        ProbeKind::Document(_) => InputKind::Document,
+        ProbeKind::Pdf => InputKind::Pdf,
+        ProbeKind::Sheet(_) => InputKind::Spreadsheet,
+        ProbeKind::Present(_) => InputKind::Presentation,
+        ProbeKind::Zip => InputKind::Archive,
+        _ => InputKind::Other,
     }
 }
 
-/// The class the option table is keyed by for this session. Two or more
-/// convertible files open the Several-files card — except a selection that is
-/// all PDFs, which keeps the PDF card and its merge tools (options spec
-/// §2.5/§2.7). A single file keeps its own class.
-fn card_kind(session: &ConvertSession) -> FileKind {
-    if session.convertible.len() < 2 {
-        return session
-            .probes
-            .get(session.primary)
-            .map_or(FileKind::Other, file_kind);
+/// Lower-case extension of a probe's path. `None` (no extension) reads as
+/// "any extension" in `Registry::visible`, which can only widen the list.
+fn probe_ext(probe: &Probe) -> Option<String> {
+    std::path::Path::new(&probe.path)
+        .extension()
+        .map(|ext| ext.to_string_lossy().to_ascii_lowercase())
+        .filter(|ext| !ext.is_empty())
+}
+
+/// Every recipe this batch can run, in registry order. §3.2: a mixed
+/// selection is the union of each present kind's list, so a tile is never
+/// offered for an input the batch does not have.
+fn batch_recipes(session: &ConvertSession, caps: &CapabilityTable) -> Vec<&'static Recipe> {
+    let mut out: Vec<&'static Recipe> = Vec::new();
+    for index in &session.convertible {
+        let Some(probe) = session.probes.get(*index) else {
+            continue;
+        };
+        let ext = probe_ext(probe);
+        for recipe in registry().visible(input_kind(probe), ext.as_deref(), caps) {
+            if !out.iter().any(|seen| seen.id == recipe.id) {
+                out.push(recipe);
+            }
+        }
     }
-    let all_pdfs = session
-        .convertible
+    out
+}
+
+/// One drawn tile: a recipe (index assigned below) or the page switch.
+enum TileSlot<'a> {
+    Recipe(&'a Recipe),
+    Switch(ConvertTile, &'static str),
+}
+
+/// The tile list as drawn: recipes in grid order plus the page switch, in the
+/// same order `convert_tiles` renders them, so a grid index names one slot.
+fn convert_slots(session: &ConvertSession, caps: &CapabilityTable) -> Vec<TileSlot<'static>> {
+    let recipes = batch_recipes(session, caps);
+    let mut quick: Vec<&Recipe> = recipes
         .iter()
-        .filter_map(|index| session.probes.get(*index))
-        .all(|probe| file_kind(probe) == FileKind::Pdf);
-    if all_pdfs {
-        FileKind::Pdf
+        .copied()
+        .filter(|recipe| recipe.group == Group::Quick)
+        .collect();
+    let mut more: Vec<&Recipe> = recipes
+        .iter()
+        .copied()
+        .filter(|recipe| recipe.group == Group::More)
+        .collect();
+
+    // The row gives its last slot to the page switch whenever a second page
+    // exists — and a quick list longer than the grid makes one too, so every
+    // recipe stays reachable.
+    let room = if !more.is_empty() || quick.len() > design::CONVERT_MAX_OPTIONS {
+        design::CONVERT_MAX_OPTIONS - 1
     } else {
-        FileKind::Multi
+        design::CONVERT_MAX_OPTIONS
+    };
+    if quick.len() > room {
+        let overflow = quick.split_off(room);
+        more.extend(overflow);
+    }
+
+    // §6: `more` is longer than the grid for image (16) and video (18), so it
+    // pages instead of running past `CONVERT_MAX_OPTIONS`, where the grid
+    // would neither draw the tail nor give it a hit rect. Page 0 is the quick
+    // row; every later page is framed by `Back` at the front and `More` at
+    // the tail while recipes remain, so the whole list stays reachable inside
+    // the fixed 400x192 card.
+    let show_more = session.more_page > 0 && !more.is_empty();
+    let mut slots: Vec<TileSlot<'static>> = Vec::with_capacity(design::CONVERT_MAX_OPTIONS);
+    if show_more {
+        let stride = design::CONVERT_MAX_OPTIONS - 2; // Back + More frame a page
+        let page = session.more_page.min(more.len().div_ceil(stride));
+        let start = page.saturating_sub(1) * stride;
+        let rest = more.len().saturating_sub(start);
+        // `Back` owns one slot; `More` owns another while recipes remain.
+        let room = design::CONVERT_MAX_OPTIONS - 1;
+        let take = rest.min(if rest > room { room - 1 } else { room });
+        slots.push(TileSlot::Switch(ConvertTile::Back, "Back"));
+        slots.extend(
+            more.into_iter()
+                .skip(start)
+                .take(take)
+                .map(TileSlot::Recipe),
+        );
+        if rest > take {
+            slots.push(TileSlot::Switch(ConvertTile::More, "More"));
+        }
+    } else {
+        slots.extend(quick.into_iter().map(TileSlot::Recipe));
+        if !more.is_empty() {
+            slots.push(TileSlot::Switch(ConvertTile::More, "More"));
+        }
+    }
+    slots
+}
+
+/// The tile list the card draws, rebuilt identically on every frame so a tile
+/// index is enough to name it (§6 Quick row / More list).
+fn convert_tiles(session: &ConvertSession, caps: &CapabilityTable) -> Vec<ConvertOptionView> {
+    let selected = session.convertible.len();
+    let mut tiles: Vec<ConvertOptionView> = convert_slots(session, caps)
+        .into_iter()
+        .map(|slot| match slot {
+            TileSlot::Recipe(recipe) => {
+                let label = recipe.title.clone();
+                // A short §6 title is the tile's own badge; a longer one
+                // falls back to the recipe's glyph and the words move to the
+                // tip, which never draws inside the tile.
+                let (format, icon) = if label.chars().count() <= 8 {
+                    (Some(label.clone()), None)
+                } else {
+                    (None, Some(recipe_icon(&recipe.icon)))
+                };
+                ConvertOptionView {
+                    format,
+                    icon,
+                    label,
+                    // §5 rule 3: the selection is smaller than the recipe
+                    // needs, so the tile dims and its tip says what is missing.
+                    needs: (selected < recipe.min_inputs as usize).then_some(recipe.min_inputs),
+                    tile: None,
+                }
+            }
+            TileSlot::Switch(tile, label) => ConvertOptionView {
+                format: Some(label.to_string()),
+                icon: None,
+                label: label.to_string(),
+                needs: None,
+                tile: Some(tile),
+            },
+        })
+        .collect();
+    for (index, tile) in tiles.iter_mut().enumerate() {
+        if tile.tile.is_none() {
+            tile.tile = Some(ConvertTile::Recipe(index as u16));
+        }
+    }
+    tiles
+}
+
+/// §3.5: this batch's rows for the working card — live first, then the
+/// finished ones newest-first, exactly as `Queue::rows` orders them. A single
+/// job leaves one row, which the card draws as stage dots instead.
+fn batch_rows(session: &ConvertSession, queue: Option<&Queue>) -> Vec<QueueRowView> {
+    let Some(queue) = queue else {
+        return Vec::new();
+    };
+    queue
+        .rows()
+        .into_iter()
+        .filter(|row| session.batch.contains(&row.id))
+        .map(|row| QueueRowView {
+            name: row.input_name.clone(),
+            status: row_status(&row),
+            running: row.state == QueueState::Running,
+            failed: row.state == QueueState::Failed,
+        })
+        .collect()
+}
+
+/// "63 %" while a row runs, its state word otherwise (§3.5).
+fn row_status(row: &QueueRow) -> String {
+    match row.state {
+        QueueState::Queued => "Waiting".to_string(),
+        QueueState::Running => match row.fraction {
+            Some(fraction) => format!("{} %", (fraction * 100.0).round() as u32),
+            None => "Working".to_string(),
+        },
+        QueueState::Done => "Done".to_string(),
+        QueueState::Failed => "Failed".to_string(),
+        QueueState::Cancelled => "Cancelled".to_string(),
     }
 }
 
-/// Exact containers in the batch, so a tile never offers the file's own
-/// format back. Heterogeneous batches hide every format they already contain.
-fn source_kinds(session: &ConvertSession) -> Vec<SourceKind> {
-    session
-        .convertible
-        .iter()
-        .filter_map(|index| session.probes.get(*index))
-        .filter_map(|probe| SourceKind::from_source(probe.format()))
-        .collect()
+/// The §6 recipe glyph vocabulary. Anything unrecognised falls back to the
+/// generic file mark rather than drawing nothing.
+fn recipe_icon(name: &str) -> IconId {
+    match name {
+        "audio" => IconId::Music,
+        "video" => IconId::Video,
+        "image" => IconId::Image,
+        "compress" => IconId::Compress,
+        "rotate" => IconId::RotateLeft,
+        "crop" | "trim" => IconId::Crop,
+        "resize" => IconId::Resize,
+        "fit" => IconId::Fit,
+        "eye_off" => IconId::EyeOff,
+        "contrast" => IconId::Contrast,
+        "speed" => IconId::Speed,
+        "web" => IconId::Web,
+        "thumbnail" => IconId::Thumbnail,
+        "text" => IconId::TextLines,
+        "plus" => IconId::Plus,
+        "lock" => IconId::Extract,
+        // Documents, PDFs and anything unrecognised share the file mark.
+        _ => IconId::File,
+    }
+}
+
+/// The working card's target badge colour, keyed by the recipe's own
+/// `output_ext` (the Action-era `TargetFormat` is gone with the tiles).
+fn ext_badge_color(ext: &str) -> Color {
+    match ext {
+        "pdf" => design::BADGE_PDF,
+        "png" | "bmp" => design::BADGE_IMAGE,
+        "webp" | "gif" | "avif" | "mp4" | "mkv" | "mov" | "webm" | "avi" => design::BADGE_VIDEO,
+        "ico" => design::BADGE_ARCHIVE,
+        "mp3" | "wav" | "flac" | "m4a" | "ogg" | "wma" | "aac" => design::FILE_AUDIO,
+        "zip" | "7z" | "rar" | "tar" | "gz" => design::BADGE_ARCHIVE,
+        "tiff" | "tif" => design::BADGE_OTHER,
+        "doc" | "docx" | "odt" | "rtf" | "html" | "htm" | "md" | "txt" | "epub" | "csv" | "tsv"
+        | "json" | "xlsx" | "xls" | "ods" | "pptx" | "ppt" | "odp" | "tex" => design::BADGE_DOC,
+        _ => design::BADGE_OTHER,
+    }
 }
 
 #[cfg(test)]
@@ -8366,9 +8627,227 @@ mod tests {
         );
     }
 
+    /// Every ffmpeg recipe is offered, so these tests are about the grid and
+    /// not about a missing encoder. Native is installed the way the probe
+    /// installs it, or the built-in recipes (ZIP, images-to-PDF) stay hidden.
+    fn tile_caps() -> CapabilityTable {
+        let mut caps = CapabilityTable::default();
+        caps.set(
+            EngineId::Native,
+            crate::engines::probe::native_capabilities(),
+        );
+        let mut ffmpeg = crate::engines::EngineCapabilities {
+            installed: true,
+            version: Some("test".into()),
+            ..crate::engines::EngineCapabilities::default()
+        };
+        ffmpeg.encoders = [
+            "libx264",
+            "libx265",
+            "libmp3lame",
+            "libwebp",
+            "gif",
+            "mjpeg",
+            "png",
+            "tiff",
+            "bmp",
+            "libvpx-vp9",
+            "aac",
+            "flac",
+            "libvorbis",
+            "libopus",
+            "pcm_s16le",
+            "pcm_s16be",
+            "mpeg4",
+        ]
+        .iter()
+        .map(|name| (*name).to_string())
+        .collect();
+        caps.set(EngineId::Ffmpeg, ffmpeg);
+        caps
+    }
+
+    /// §6: the grid is rebuilt from the registry every frame, so a tile's
+    /// index is its whole address — and the row never grows past the design.
     #[test]
-    fn two_files_open_the_multi_card() {
+    fn every_tile_carries_its_own_index_and_the_grid_never_overflows() {
+        let caps = tile_caps();
         let session = ConvertSession::new(
+            vec![
+                image(crate::convert::detect::SourceFormat::Jpeg),
+                image(crate::convert::detect::SourceFormat::Png),
+                probe(ProbeKind::Pdf),
+            ],
+            Instant::now(),
+        )
+        .unwrap();
+        let tiles = convert_tiles(&session, &caps);
+        assert!(
+            tiles.len() <= design::CONVERT_MAX_OPTIONS,
+            "the grid drew {} tiles",
+            tiles.len()
+        );
+        for (index, tile) in tiles.iter().enumerate() {
+            match tile.tile {
+                Some(ConvertTile::Recipe(found)) => assert_eq!(found as usize, index),
+                Some(ConvertTile::More) => assert_eq!(index + 1, tiles.len()),
+                Some(ConvertTile::Back) => assert_eq!(index, 0),
+                None => panic!("tile {index} has no address"),
+            }
+        }
+    }
+
+    /// §6: the page switch is a real round trip, not a one-way trip.
+    #[test]
+    fn the_more_page_round_trips_back_to_the_quick_row() {
+        let caps = tile_caps();
+        let mut session = ConvertSession::new(
+            vec![image(crate::convert::detect::SourceFormat::Jpeg)],
+            Instant::now(),
+        )
+        .unwrap();
+        let quick = convert_tiles(&session, &caps);
+        assert!(
+            quick
+                .iter()
+                .any(|tile| tile.tile == Some(ConvertTile::More)),
+            "a jpeg has a `more` list"
+        );
+
+        session.more_page = 1;
+        let more = convert_tiles(&session, &caps);
+        assert_eq!(
+            more.first().and_then(|tile| tile.tile),
+            Some(ConvertTile::Back)
+        );
+        assert!(
+            more.iter()
+                .any(|tile| matches!(tile.tile, Some(ConvertTile::Recipe(_)))),
+            "the `more` list is not empty"
+        );
+
+        session.more_page = 0;
+        assert_eq!(convert_tiles(&session, &caps).len(), quick.len());
+    }
+
+    /// §6: the `more` list is longer than the grid (16 for a jpeg, 18 for an
+    /// mp4), so it pages — and the page switch has to walk the *whole* list,
+    /// not just its first screenful. Before this, the grid took
+    /// `CONVERT_MAX_OPTIONS` slots and everything past them was neither drawn
+    /// nor hit-tested: silently unreachable.
+    #[test]
+    fn every_more_recipe_is_reachable_across_the_pages() {
+        let caps = tile_caps();
+        let cases: Vec<(&str, Probe)> = vec![
+            (
+                "photo.jpg",
+                image(crate::convert::detect::SourceFormat::Jpeg),
+            ),
+            (
+                "clip.mp4",
+                probe(ProbeKind::Video(crate::convert::detect::SourceFormat::Mp4)),
+            ),
+            (
+                "tone.mp3",
+                probe(ProbeKind::Audio(crate::convert::detect::SourceFormat::Mp3)),
+            ),
+        ];
+        for (name, mut p) in cases {
+            p.path = format!("C:\\in\\{name}");
+            p.name = name.to_string();
+            let mut session = ConvertSession::new(vec![p], Instant::now()).unwrap();
+
+            // Everything the registry offers this input, quick + more.
+            let all: Vec<String> = batch_recipes(&session, &caps)
+                .iter()
+                .map(|recipe| recipe.id.clone())
+                .collect();
+            assert!(!all.is_empty(), "{name}: the registry offered nothing");
+
+            let mut seen: Vec<String> = Vec::new();
+            let mut page = 0usize;
+            loop {
+                session.more_page = page;
+                let tiles = convert_tiles(&session, &caps);
+                assert!(
+                    tiles.len() <= design::CONVERT_MAX_OPTIONS,
+                    "{name} page {page}: grid drew {} of {} slots",
+                    tiles.len(),
+                    design::CONVERT_MAX_OPTIONS
+                );
+                for tile in &tiles {
+                    if let Some(ConvertTile::Recipe(index)) = tile.tile {
+                        let slot = convert_slots(&session, &caps)
+                            .into_iter()
+                            .nth(index as usize)
+                            .expect("tile index names a slot");
+                        let TileSlot::Recipe(recipe) = slot else {
+                            panic!("{name} page {page}: index {index} is not a recipe");
+                        };
+                        if !seen.contains(&recipe.id) {
+                            seen.push(recipe.id.clone());
+                        }
+                    }
+                }
+                let has_next = tiles
+                    .iter()
+                    .any(|tile| tile.tile == Some(ConvertTile::More));
+                if !has_next {
+                    break;
+                }
+                page += 1;
+                assert!(page < 16, "{name}: the pages never ran out");
+            }
+
+            let missing: Vec<&String> = all.iter().filter(|id| !seen.contains(id)).collect();
+            assert!(
+                missing.is_empty(),
+                "{name}: unreachable recipes: {missing:?} (saw {} of {})",
+                seen.len(),
+                all.len()
+            );
+        }
+    }
+
+    /// Walk the `more` pages until the named recipe's tile shows up, so a
+    /// test that only cares about one tile does not have to know its page.
+    fn find_more_tile(
+        session: &mut ConvertSession,
+        caps: &CapabilityTable,
+        label: &str,
+    ) -> ConvertOptionView {
+        let mut page = 0usize;
+        loop {
+            session.more_page = page;
+            let tiles = convert_tiles(session, caps);
+            if let Some(found) = tiles.iter().find(|tile| tile.label == label) {
+                return found.clone();
+            }
+            assert!(
+                tiles
+                    .iter()
+                    .any(|tile| tile.tile == Some(ConvertTile::More)),
+                "`{label}` is not on any page"
+            );
+            page += 1;
+            assert!(page < 16, "`{label}` is not on any page");
+        }
+    }
+
+    /// §5 rule 3: `zip.create` needs two files, so it dims on a single one
+    /// and lights up the moment the selection has them.
+    #[test]
+    fn zip_is_dimmed_until_the_selection_has_two_files() {
+        let caps = tile_caps();
+        let mut one = ConvertSession::new(
+            vec![image(crate::convert::detect::SourceFormat::Jpeg)],
+            Instant::now(),
+        )
+        .unwrap();
+        let zip = find_more_tile(&mut one, &caps, "Zip");
+        assert!(zip.needs.is_some(), "one file is not enough to zip");
+
+        let mut two = ConvertSession::new(
             vec![
                 image(crate::convert::detect::SourceFormat::Jpeg),
                 image(crate::convert::detect::SourceFormat::Png),
@@ -8376,38 +8855,8 @@ mod tests {
             Instant::now(),
         )
         .unwrap();
-        assert_eq!(card_kind(&session), FileKind::Multi);
-    }
-
-    #[test]
-    fn an_all_pdf_batch_stays_on_the_pdf_card() {
-        let session = ConvertSession::new(
-            vec![probe(ProbeKind::Pdf), probe(ProbeKind::Pdf)],
-            Instant::now(),
-        )
-        .unwrap();
-        assert_eq!(card_kind(&session), FileKind::Pdf);
-    }
-
-    #[test]
-    fn a_single_file_keeps_its_own_card() {
-        let jpeg = ConvertSession::new(
-            vec![image(crate::convert::detect::SourceFormat::Jpeg)],
-            Instant::now(),
-        )
-        .unwrap();
-        assert_eq!(card_kind(&jpeg), FileKind::Image);
-        // An unsupported probe is not convertible, so it cannot turn one
-        // image into a Several-files batch.
-        let with_missing = ConvertSession::new(
-            vec![
-                image(crate::convert::detect::SourceFormat::Jpeg),
-                probe(ProbeKind::Missing),
-            ],
-            Instant::now(),
-        )
-        .unwrap();
-        assert_eq!(card_kind(&with_missing), FileKind::Image);
+        let zip = find_more_tile(&mut two, &caps, "Zip");
+        assert!(zip.needs.is_none(), "two files satisfy the zip");
     }
 
     /// Copy-back paste only fires for the window that was in front when the row

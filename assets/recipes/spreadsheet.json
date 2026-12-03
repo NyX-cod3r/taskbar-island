@@ -1,0 +1,186 @@
+[
+  {
+    "id": "sheet.to.pdf",
+    "title": "PDF",
+    "icon": "document",
+    "group": "quick",
+    "category": "spreadsheet",
+    "accepts": ["spreadsheet"],
+    "input_exts": ["csv", "tsv", "xlsx", "xls", "ods", "html", "htm"],
+    "output_ext": "pdf",
+    "engine": [{ "id": "libreoffice", "score": 100, "requires": [] }],
+    "steps": [
+      [
+        {
+          "engine": "libreoffice",
+          "argv": ["--headless", "--norestore", "--convert-to", "pdf:calc_pdf_Export", "--outdir", "{tmp_dir}", "{in}"],
+          "produce": "{tmp_dir}/{in_stem}.pdf"
+        }
+      ]
+    ],
+    "estimate": "3-8 s",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "engines/libreoffice.rs sheet_filter maps SheetFormat::Pdf to 'pdf:calc_pdf_Export', and the filter name before the first ':' is the extension LibreOffice writes."
+  },
+  {
+    "id": "sheet.to.csv",
+    "title": "CSV",
+    "icon": "document",
+    "group": "quick",
+    "category": "spreadsheet",
+    "accepts": ["spreadsheet"],
+    "input_exts": ["tsv", "xlsx", "xls", "ods", "html", "htm"],
+    "output_ext": "csv",
+    "engine": [{ "id": "libreoffice", "score": 100, "requires": [] }],
+    "steps": [
+      [
+        {
+          "engine": "libreoffice",
+          "argv": ["--headless", "--norestore", "--convert-to", "csv:Text - txt - csv (StarCalc)", "--outdir", "{tmp_dir}", "{in}"],
+          "produce": "{tmp_dir}/{in_stem}.csv"
+        }
+      ]
+    ],
+    "estimate": "3-8 s",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "engines/libreoffice.rs sheet_filter maps SheetFormat::Csv to the StarCalc text CSV filter; a CSV source is never offered its own format."
+  },
+  {
+    "id": "sheet.to.xlsx",
+    "title": "XLSX",
+    "icon": "document",
+    "group": "quick",
+    "category": "spreadsheet",
+    "accepts": ["spreadsheet"],
+    "input_exts": ["csv", "tsv", "xls", "ods", "html", "htm"],
+    "output_ext": "xlsx",
+    "engine": [{ "id": "libreoffice", "score": 100, "requires": [] }],
+    "steps": [
+      [
+        {
+          "engine": "libreoffice",
+          "argv": ["--headless", "--norestore", "--convert-to", "xlsx:Calc MS Excel 2007 XML", "--outdir", "{tmp_dir}", "{in}"],
+          "produce": "{tmp_dir}/{in_stem}.xlsx"
+        }
+      ]
+    ],
+    "estimate": "3-8 s",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "engines/libreoffice.rs sheet_filter maps SheetFormat::Xlsx to 'xlsx:Calc MS Excel 2007 XML'."
+  },
+  {
+    "id": "sheet.to.ods",
+    "title": "ODS",
+    "icon": "document",
+    "group": "more",
+    "category": "spreadsheet",
+    "accepts": ["spreadsheet"],
+    "input_exts": ["csv", "tsv", "xlsx", "xls", "html", "htm"],
+    "output_ext": "ods",
+    "engine": [{ "id": "libreoffice", "score": 100, "requires": [] }],
+    "steps": [
+      [
+        {
+          "engine": "libreoffice",
+          "argv": ["--headless", "--norestore", "--convert-to", "ods", "--outdir", "{tmp_dir}", "{in}"],
+          "produce": "{tmp_dir}/{in_stem}.ods"
+        }
+      ]
+    ],
+    "estimate": "3-8 s",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "engines/libreoffice.rs sheet_filter maps SheetFormat::Ods to the bare 'ods' filter."
+  },
+  {
+    "id": "sheet.to.xls",
+    "title": "XLS",
+    "icon": "document",
+    "group": "more",
+    "category": "spreadsheet",
+    "accepts": ["spreadsheet"],
+    "input_exts": ["csv", "tsv", "xlsx", "ods", "html", "htm"],
+    "output_ext": "xls",
+    "engine": [{ "id": "libreoffice", "score": 100, "requires": [] }],
+    "steps": [
+      [
+        {
+          "engine": "libreoffice",
+          "argv": ["--headless", "--norestore", "--convert-to", "xls:MS Excel 97", "--outdir", "{tmp_dir}", "{in}"],
+          "produce": "{tmp_dir}/{in_stem}.xls"
+        }
+      ]
+    ],
+    "estimate": "3-8 s",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "engines/libreoffice.rs sheet_filter maps SheetFormat::Xls to 'xls:MS Excel 97'."
+  },
+  {
+    "id": "sheet.to.html",
+    "title": "HTML",
+    "icon": "document",
+    "group": "more",
+    "category": "spreadsheet",
+    "accepts": ["spreadsheet"],
+    "input_exts": ["csv", "tsv", "xlsx", "xls", "ods"],
+    "output_ext": "html",
+    "engine": [{ "id": "libreoffice", "score": 100, "requires": [] }],
+    "steps": [
+      [
+        {
+          "engine": "libreoffice",
+          "argv": ["--headless", "--norestore", "--convert-to", "html:HTML (StarCalc)", "--outdir", "{tmp_dir}", "{in}"],
+          "produce": "{tmp_dir}/{in_stem}.html"
+        }
+      ]
+    ],
+    "estimate": "3-8 s",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "engines/libreoffice.rs sheet_filter maps SheetFormat::Html to 'html:HTML (StarCalc)'."
+  },
+  {
+    "id": "sheet.to.tsv",
+    "title": "TSV",
+    "icon": "document",
+    "group": "more",
+    "category": "spreadsheet",
+    "accepts": ["spreadsheet"],
+    "input_exts": ["csv", "xlsx", "xls", "ods", "html", "htm"],
+    "output_ext": "tsv",
+    "engine": [{ "id": "libreoffice", "score": 100, "requires": [] }],
+    "steps": [
+      [
+        {
+          "engine": "libreoffice",
+          "argv": ["--headless", "--norestore", "--convert-to", "csv:Text - txt - csv (StarCalc):9,34,76,1,,0,false,true,true", "--outdir", "{tmp_dir}", "{in}"],
+          "produce": "{tmp_dir}/{in_stem}.csv"
+        }
+      ]
+    ],
+    "estimate": "3-8 s",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "engines/libreoffice.rs sheet_filter maps SheetFormat::Tsv to the StarCalc CSV filter with field separator 9 (tab): LibreOffice still writes <stem>.csv, so the step declares that path while the recipe keeps .tsv as its output extension."
+  },
+  {
+    "id": "sheet.to.json",
+    "title": "JSON",
+    "icon": "document",
+    "group": "more",
+    "category": "spreadsheet",
+    "accepts": ["spreadsheet"],
+    "input_exts": ["csv", "tsv"],
+    "output_ext": "json",
+    "engine": [{ "id": "native", "score": 100, "requires": [] }],
+    "steps": [[{ "engine": "native", "native": "csv-to-json" }]],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "router.rs routes SheetConvert(Json) to the Native engine's CSV-to-JSON job (§2.4); it reads delimited text only, so a binary sheet never reaches a parser that would misread it."
+  }
+]

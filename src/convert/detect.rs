@@ -295,30 +295,6 @@ impl SourceFormat {
             _ => None,
         }
     }
-
-    /// Spreadsheet sources map onto the sheet target enum (their shared
-    /// variants), so `SourceKind::Sheet` can name both sides.
-    pub fn sheet_format(self) -> Option<crate::engines::SheetFormat> {
-        use crate::engines::SheetFormat;
-        match self {
-            SourceFormat::Xlsx => Some(SheetFormat::Xlsx),
-            SourceFormat::Xls => Some(SheetFormat::Xls),
-            SourceFormat::Ods => Some(SheetFormat::Ods),
-            SourceFormat::Csv => Some(SheetFormat::Csv),
-            SourceFormat::Tsv => Some(SheetFormat::Tsv),
-            _ => None,
-        }
-    }
-
-    pub fn present_format(self) -> Option<crate::engines::PresentFormat> {
-        use crate::engines::PresentFormat;
-        match self {
-            SourceFormat::Pptx => Some(PresentFormat::Pptx),
-            SourceFormat::Ppt => Some(PresentFormat::Ppt),
-            SourceFormat::Odp => Some(PresentFormat::Odp),
-            _ => None,
-        }
-    }
 }
 
 #[derive(Debug, Clone)]
@@ -747,7 +723,9 @@ impl SourceFormat {
 }
 
 /// Coarse class for routing a single file without decoding it. Used by the
-/// conversion worker right before it picks an engine.
+/// conversion worker right before it picks an engine; the recipe model keys
+/// on `Probe`/`InputKind` instead, so the Action-era router is test-only.
+#[cfg(test)]
 pub fn file_kind(path: &str) -> crate::engines::FileKind {
     let Some(format) = quick_format(path) else {
         return crate::engines::FileKind::Other;

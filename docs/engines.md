@@ -89,17 +89,20 @@ line.
 
 ### v0.13 recipe visibility (what the probe hides today)
 
-The registry (`assets/recipes/`, 73 recipes) hides — never disables — every
-recipe whose `requires` is not probed:
+The registry (`assets/recipes/`, 114 recipes across 8 files) hides — never
+disables — every recipe whose `requires` is not probed. On this machine
+(native + ffmpeg full build + pandoc installed, tesseract installed with
+**0 languages**, no LibreOffice/Poppler/qpdf/Ghostscript) **37 of 114 are
+hidden, 77 show**:
 
 | Missing / empty | Hidden recipes |
 | --- | --- |
 | Ghostscript | 1 — `pdf.compress` |
-| qpdf | 6 — `pdf.merge`, `pdf.extract.page`, `pdf.rotate`, `pdf.decrypt`, `pdf.repair`, `pdf.linearize` |
-| Poppler | 4 — `pdf.separate.page`, `pdf.to.txt`, `pdf.page.to.png`, `pdf.page.to.jpg` |
-| LibreOffice | 4 — `doc.docx.to.pdf`, `doc.odt.to.pdf`, `pdf.to.docx`, `pdf.to.odt` |
-| Tesseract with **0 languages** | 5 — every `ocr.*` recipe (`requires: any-language` means "the probe found at least one language") |
-| FFmpeg encoder | per recipe — e.g. `image.to.avif` needs `libaom-av1` |
+| qpdf | 7 — `pdf.merge`, `pdf.extract.page`, `pdf.rotate`, `pdf.decrypt`, `pdf.repair`, `pdf.linearize`, `pdf.split` |
+| Poppler | 7 — `pdf.separate.page`, `pdf.to.txt`, `pdf.page.to.png`, `pdf.page.to.jpg`, `pdf.to.md`, `pdf.extract.images`, `present.to.png` (that last one needs LibreOffice **and** Poppler) |
+| LibreOffice | 16 — `doc.docx.to.pdf`, `doc.to.doc`, `pdf.to.docx`, `pdf.to.odt`, `present.to.pdf`, `present.to.pptx`, `present.to.ppt`, `present.to.odp`, `present.to.png`, `sheet.to.pdf`, `sheet.to.csv`, `sheet.to.xlsx`, `sheet.to.ods`, `sheet.to.xls`, `sheet.to.html`, `sheet.to.tsv` |
+| Tesseract with **0 languages** | 7 — every `ocr.*` recipe (`requires: any-language` means "the probe found at least one language"; the MD/DOCX chains hide whole because their Tesseract phase cannot run even though Pandoc is installed) |
+| FFmpeg encoder | per recipe — e.g. `image.to.avif` needs `libaom-av1` (this machine's full build has it, so nothing is hidden here today) |
 
 Dropping an engine into `ENGINES_DIR` reveals its recipes on the next probe —
 an engine file's new size/mtime is detected without polling, no restart and no

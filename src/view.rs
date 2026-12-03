@@ -3,9 +3,7 @@
 use std::path::Path;
 use std::sync::Arc;
 
-use crate::convert::options::Tab;
 use crate::design::{self, ActivityKind, Color, RectD};
-use crate::engines::Action;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub enum IconId {
@@ -23,13 +21,15 @@ pub enum IconId {
     Folder,
     Clock,
     Speaker,
+    #[allow(dead_code)] // No recipe tile offers a muted-speaker glyph yet.
     SpeakerMuted,
     /// Screen on a stand (the music sheet's "Cast to a device…" row).
     Cast,
-    #[allow(dead_code)] // Dropdown chrome lands with the Convert card (B2).
+    #[allow(dead_code)] // Reserved for a dropdown tile the recipes don't use.
     DownArrow,
     Mic,
     MicMuted,
+    #[allow(dead_code)] // No recipe tile offers a signal glyph yet.
     Signal,
     Shuffle,
     Repeat,
@@ -52,18 +52,18 @@ pub enum IconId {
     Compress,
     Resize,
     EyeOff,
-    #[allow(dead_code)] // Overflow menus land with the Convert card (B2).
+    #[allow(dead_code)] // No recipe tile offers an overflow glyph yet (§6 draws "More" as text).
     More,
     Copy,
     Undo,
-    #[allow(dead_code)] // "Add files" lands with the Convert card (B2).
     Plus,
     /// §6 timer stepper (and any other decrement control).
     Minus,
-    #[allow(dead_code)] // Card back action lands with the Convert card (B2).
+    #[allow(dead_code)] // The More page draws "Back" as text, not a glyph.
     Back,
     SelectAll,
     Trash,
+    #[allow(dead_code)] // No recipe tile offers a pencil glyph yet.
     Edit,
     Extract,
     TextLines,
@@ -71,9 +71,13 @@ pub enum IconId {
     Thumbnail,
     Web,
     RotateLeft,
+    #[allow(dead_code)] // §6's Quick/More sets only rotate left.
     RotateRight,
+    #[allow(dead_code)] // No recipe offers a flip tile.
     FlipHorizontal,
+    #[allow(dead_code)] // No recipe offers a flip tile.
     FlipVertical,
+    #[allow(dead_code)] // No recipe offers a grayscale tile.
     Grayscale,
     Contrast,
     Crop,
@@ -98,8 +102,8 @@ pub enum Element {
     ShelfScrollbar,
     ConvertButton,
     ConvertClose,
-    ConvertTab(Tab),
-    ConvertOption(Action),
+    /// One tile of the grid: a recipe, or the More/Back page switch.
+    ConvertTile(ConvertTile),
     ConvertCancel,
     ConvertShow,
     ConvertCopy,
@@ -160,12 +164,16 @@ pub enum Element {
     NoticeQuit,
 }
 
-/// One icon-only tab in the Convert card's segmented strip.
-#[derive(Debug, Clone)]
-pub struct ConvertTabView {
-    pub tab: Tab,
-    #[allow(dead_code)] // Tab labels land with the Convert card (B2).
-    pub label: String,
+/// Which job a grid tile starts. The card rebuilds its tile list in the same
+/// order on every frame, so an index is enough to name one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum ConvertTile {
+    /// Index into `ConvertBody.options`.
+    Recipe(u16),
+    /// Switch the grid to the `more` group.
+    More,
+    /// Back to the quick row.
+    Back,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -649,20 +657,21 @@ pub fn wheel_action(
 
 #[derive(Debug, Clone)]
 pub struct ConvertOptionView {
-    pub action: Option<Action>,
     pub format: Option<String>,
     pub icon: Option<IconId>,
     /// Tooltip and accessibility name.
-    #[allow(dead_code)] // Option tooltips land with the Convert card (B2).
     pub label: String,
-    /// §5 rule 3: the tile needs more input than the selection has, so it is
-    /// drawn at 40 % opacity and its tip says what is missing.
-    pub needs: bool,
+    /// §5 rule 3: `Some(files)` while the tile needs more input than the
+    /// selection has — it is drawn at 40 % opacity and its tip names the
+    /// count; `None` once the selection satisfies the recipe.
+    pub needs: Option<u32>,
+    /// Which job the tile starts; `None` for a tile that only explains itself.
+    pub tile: Option<ConvertTile>,
 }
 
 #[derive(Debug, Clone)]
 pub enum ConvertState {
-    /// Header, tabs and the options grid.
+    /// Header and the options grid.
     Grid,
     /// A file that cannot be converted (unsupported, cloud placeholder,
     /// oversized, damaged). The grid is replaced by an explanation.
@@ -676,6 +685,17 @@ pub enum ConvertState {
     Done(DoneView),
     /// The engine refused the file, or the write failed.
     Failed { title: String, detail: String },
+}
+
+/// One line of the §3.5 job list while a batch is running.
+#[derive(Debug, Clone)]
+pub struct QueueRowView {
+    /// Input file name, truncated by the painter.
+    pub name: String,
+    /// "63 %" while it runs, otherwise its state word.
+    pub status: String,
+    pub running: bool,
+    pub failed: bool,
 }
 
 #[derive(Debug, Clone)]
@@ -692,6 +712,9 @@ pub struct WorkingView {
     /// and later ones stay gray.
     pub stage: u8,
     pub cancelling: bool,
+    /// §3.5 the queue's rows: live first, finished newest-first. A single job
+    /// leaves this empty and the card keeps its stage dots.
+    pub rows: Vec<QueueRowView>,
 }
 
 #[derive(Debug, Clone)]
@@ -721,12 +744,10 @@ pub struct ConvertBody {
     /// 24 DIP header thumbnail for a single image; multi-file shows a stack.
     pub thumb: Option<Arc<AlbumArt>>,
     pub stacked: bool,
-    pub tabs: Vec<ConvertTabView>,
-    pub active_tab: Tab,
     pub options: Vec<ConvertOptionView>,
-    /// Option under an in-flight Ctrl+drag: it gets the drop-target ring and
+    /// Tile under an in-flight Ctrl+drag: it gets the drop-target ring and
     /// every other tile dims.
-    pub drag_target: Option<crate::engines::Action>,
+    pub drag_target: Option<crate::view::ConvertTile>,
     /// Hint row; notice/failure states keep their instructions here.
     pub hint: String,
     pub state: ConvertState,

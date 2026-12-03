@@ -80,7 +80,7 @@
     "id": "doc.md.to.txt",
     "title": "Text",
     "icon": "document",
-    "group": "more",
+    "group": "quick",
     "category": "document",
     "accepts": ["document"],
     "input_exts": ["md", "markdown"],
@@ -118,7 +118,7 @@
     "id": "doc.docx.to.html",
     "title": "HTML",
     "icon": "document",
-    "group": "more",
+    "group": "quick",
     "category": "document",
     "accepts": ["document"],
     "input_exts": ["docx"],
@@ -156,7 +156,7 @@
     "id": "doc.docx.to.epub",
     "title": "EPUB",
     "icon": "document",
-    "group": "quick",
+    "group": "more",
     "category": "document",
     "accepts": ["document"],
     "input_exts": ["docx"],
@@ -175,7 +175,7 @@
     "id": "doc.html.to.md",
     "title": "Markdown",
     "icon": "document",
-    "group": "more",
+    "group": "quick",
     "category": "document",
     "accepts": ["document"],
     "input_exts": ["html", "htm"],
@@ -273,28 +273,137 @@
     "justification": "§3.4 pandoc→PDF only when a PDF engine exists; LibreOffice's own PDF writer is the probed path. --headless --norestore is its documented batch mode."
   },
   {
-    "id": "doc.odt.to.pdf",
-    "title": "PDF",
-    "icon": "pdf",
+    "id": "doc.to.rtf",
+    "title": "RTF",
+    "icon": "document",
     "group": "more",
     "category": "document",
     "accepts": ["document"],
-    "input_exts": ["odt", "docx", "doc", "rtf"],
-    "output_ext": "pdf",
+    "input_exts": ["md", "markdown", "docx", "odt", "html", "htm", "txt", "epub", "tex", "rst"],
+    "output_ext": "rtf",
+    "engine": [{ "id": "pandoc", "score": 100, "requires": [] }],
+    "steps": [
+      [{ "engine": "pandoc", "argv": ["{in}", "-t", "rtf", "--standalone", "-o", "{out}"] }]
+    ],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "reference-analysis.md: pandoc lists rtf among its output formats; -t rtf --standalone writes a complete RTF document (verified on pandoc 3.12)."
+  },
+  {
+    "id": "doc.to.tex",
+    "title": "LaTeX",
+    "icon": "document",
+    "group": "more",
+    "category": "document",
+    "accepts": ["document"],
+    "input_exts": ["md", "markdown", "docx", "odt", "html", "htm", "txt", "epub", "rst"],
+    "output_ext": "tex",
+    "engine": [{ "id": "pandoc", "score": 100, "requires": [] }],
+    "steps": [
+      [{ "engine": "pandoc", "argv": ["{in}", "-t", "latex", "--standalone", "-o", "{out}"] }]
+    ],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "capability-matrix.md Document: pandoc's latex writer is its documented TeX output (-t latex, verified on 3.12); the source's own .tex is never offered."
+  },
+  {
+    "id": "doc.to.doc",
+    "title": "DOC",
+    "icon": "document",
+    "group": "more",
+    "category": "document",
+    "accepts": ["document"],
+    "input_exts": ["docx", "odt", "rtf", "html", "htm", "txt"],
+    "output_ext": "doc",
     "engine": [{ "id": "libreoffice", "score": 100, "requires": [] }],
-    "options": [],
     "steps": [
       [
         {
           "engine": "libreoffice",
-          "argv": ["--headless", "--norestore", "--convert-to", "pdf", "--outdir", "{tmp_dir}", "{in}"],
-          "produce": "{tmp_dir}/{in_stem}.pdf"
+          "argv": [
+            "--headless",
+            "--norestore",
+            "--convert-to",
+            "doc:MS Word 97",
+            "--outdir",
+            "{tmp_dir}",
+            "{in}"
+          ],
+          "produce": "{tmp_dir}/{in_stem}.doc"
         }
       ]
     ],
     "estimate": "3-8 s",
     "progress": "none",
     "provenance": "own recipe",
-    "justification": "§3.4: the same LibreOffice PDF path for ODT sources."
+    "justification": "engines/libreoffice.rs writer_filter: DocumentFormat::Doc maps to the 'doc:MS Word 97' filter, which LibreOffice writes as <stem>.doc; pandoc has no binary .doc writer."
+  },
+  {
+    "id": "doc.extract.text",
+    "title": "Text",
+    "icon": "text",
+    "group": "quick",
+    "category": "document",
+    "accepts": ["document"],
+    "input_exts": ["html", "htm", "odt", "rtf", "epub", "tex", "rst"],
+    "output_ext": "txt",
+    "engine": [{ "id": "pandoc", "score": 100, "requires": [] }],
+    "steps": [
+      [{ "engine": "pandoc", "argv": ["{in}", "-t", "plain", "-o", "{out}"] }]
+    ],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "router.rs routes DocumentExtract(PlainText) to Pandoc with Doc::Txt, which is `-t plain` (engines/pandoc.rs); markdown and docx already carry their own Text recipe, so this covers the sources that had none."
+  },
+  {
+    "id": "doc.extract.images",
+    "title": "Extract images",
+    "icon": "image",
+    "group": "more",
+    "category": "document",
+    "accepts": ["document"],
+    "input_exts": ["docx", "odt", "epub", "pptx"],
+    "output_ext": "png",
+    "engine": [{ "id": "native", "score": 100, "requires": [] }],
+    "steps": [[{ "engine": "native", "native": "unpack-images" }]],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "jobs.rs routes DocumentExtract(Images) to multi::unpack_document_images, which walks the package's zip entries; the native step runs that same function and delivers the <stem>_images folder."
+  },
+  {
+    "id": "zip.extract",
+    "title": "Extract here",
+    "icon": "plus",
+    "group": "quick",
+    "category": "document",
+    "accepts": ["archive"],
+    "input_exts": ["zip"],
+    "output_ext": "zip",
+    "engine": [{ "id": "native", "score": 100, "requires": [] }],
+    "steps": [[{ "engine": "native", "native": "zip-extract" }]],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "router.rs routes a ZIP source to the Native engine's extract job; the native step calls the same validated, never-overwriting multi::zip_extract."
+  },
+  {
+    "id": "zip.create",
+    "title": "Zip",
+    "icon": "plus",
+    "group": "more",
+    "category": "document",
+    "accepts": ["image", "video", "audio", "document", "pdf", "spreadsheet", "presentation", "archive", "text", "other"],
+    "output_ext": "zip",
+    "min_inputs": 2,
+    "engine": [{ "id": "native", "score": 100, "requires": [] }],
+    "steps": [[{ "engine": "native", "native": "zip-create" }]],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "router.rs routes MultiOp::Zip to the Native engine; the native step packs the whole selection with multi::zip_write. It needs two or more files, so the card only offers it when the selection has them."
   }
 ]

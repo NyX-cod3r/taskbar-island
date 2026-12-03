@@ -3,7 +3,7 @@
     "id": "video.remux.mp4",
     "title": "MP4",
     "icon": "video",
-    "group": "quick",
+    "group": "more",
     "category": "video",
     "accepts": ["video"],
     "input_exts": ["mkv", "mov", "avi", "webm", "wmv"],
@@ -97,7 +97,7 @@
     "id": "video.compress.h264.two-pass",
     "title": "Compress to size",
     "icon": "compress",
-    "group": "quick",
+    "group": "more",
     "category": "video",
     "accepts": ["video"],
     "input_exts": ["mp4", "mkv", "avi", "mov", "webm"],
@@ -327,7 +327,7 @@
     "id": "video.to.gif",
     "title": "GIF",
     "icon": "image",
-    "group": "quick",
+    "group": "more",
     "category": "video",
     "accepts": ["video"],
     "input_exts": ["mp4", "mkv", "mov", "avi", "webm"],
@@ -349,7 +349,7 @@
     "id": "video.extract.audio.mp3",
     "title": "MP3",
     "icon": "audio",
-    "group": "quick",
+    "group": "more",
     "category": "video",
     "accepts": ["video"],
     "input_exts": ["mp4", "mkv", "mov", "avi", "webm", "wmv"],
@@ -450,16 +450,16 @@
   },
   {
     "id": "video.resize",
-    "title": "Resize",
+    "title": "Resize 1080p",
     "icon": "resize",
-    "group": "more",
+    "group": "quick",
     "category": "video",
     "accepts": ["video"],
     "input_exts": ["mp4", "mkv", "mov", "avi", "webm"],
     "output_ext": "{ext}",
     "engine": [{ "id": "ffmpeg", "score": 100, "requires": ["libx264"] }],
     "options": [
-      { "name": "width", "type": "stepper", "label": "Width", "min": 64, "max": 7680, "default": 1280, "unit": "px" }
+      { "name": "width", "type": "stepper", "label": "Width", "min": 64, "max": 7680, "default": 1920, "unit": "px" }
     ],
     "steps": [
       [{ "engine": "ffmpeg", "argv": ["-y", "-i", "{in}", "-vf", "scale={width}:-2", "-c:v", "libx264", "-crf", "23", "-c:a", "copy", "{out}"] }]
@@ -473,7 +473,7 @@
     "id": "video.mute",
     "title": "Mute",
     "icon": "audio",
-    "group": "more",
+    "group": "quick",
     "category": "video",
     "accepts": ["video"],
     "input_exts": ["mp4", "mkv", "mov", "avi", "webm"],
@@ -487,5 +487,83 @@
     "progress": "ffmpeg_progress",
     "provenance": "own recipe",
     "justification": "§3.4 preprocessing: -an drops audio, video is stream-copied."
+  },
+  {
+    "id": "video.convert.wmv",
+    "title": "WMV",
+    "icon": "video",
+    "group": "more",
+    "category": "video",
+    "accepts": ["video"],
+    "input_exts": ["mp4", "mkv", "mov", "avi", "webm"],
+    "output_ext": "wmv",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": ["wmv2"] }],
+    "options": [
+      { "name": "quality", "type": "slider", "label": "Quality", "min": 1, "max": 31, "default": 8 }
+    ],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-i", "{in}", "-c:v", "wmv2", "-q:v", "{quality}", "-b:a", "160k", "-c:a", "wmav2", "{out}"] }]
+    ],
+    "estimate": "1x realtime",
+    "progress": "ffmpeg_progress",
+    "provenance": "own recipe",
+    "justification": "capability-matrix.md Video x WMV: the asf muxer with wmv2/wmav2 is the probed pair (probe.rs gates VideoFormat::Wmv on exactly that muxer + encoder)."
+  },
+  {
+    "id": "video.rotate",
+    "title": "Rotate",
+    "icon": "rotate",
+    "group": "more",
+    "category": "video",
+    "accepts": ["video"],
+    "input_exts": ["mp4", "mkv", "mov", "avi", "webm"],
+    "output_ext": "{ext}",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": ["libx264"] }],
+    "options": [
+      {
+        "name": "direction",
+        "type": "segmented",
+        "label": "Direction",
+        "values": ["left", "right"],
+        "labels": ["Left", "Right"],
+        "default": "left",
+        "map": { "left": "transpose=2", "right": "transpose=1" }
+      }
+    ],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-i", "{in}", "-vf", "{direction}", "-c:v", "libx264", "-crf", "18", "-c:a", "copy", "{out}"] }]
+    ],
+    "estimate": "1x realtime",
+    "progress": "ffmpeg_progress",
+    "provenance": "own recipe",
+    "justification": "capability-matrix.md Video x Edit: ffmpeg transpose is the probed rotation; a rotation changes the frame so the video is re-encoded and the audio is stream-copied."
+  },
+  {
+    "id": "video.speed",
+    "title": "Speed",
+    "icon": "speed",
+    "group": "more",
+    "category": "video",
+    "accepts": ["video"],
+    "input_exts": ["mp4", "mkv", "mov", "avi", "webm"],
+    "output_ext": "{ext}",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": ["libx264"] }],
+    "options": [
+      {
+        "name": "speed",
+        "type": "choice",
+        "label": "Speed",
+        "values": ["0.5", "1.5", "2"],
+        "labels": ["0.5x", "1.5x", "2x"],
+        "default": "1.5"
+      }
+    ],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-i", "{in}", "-filter:v", "setpts=PTS/{speed}", "-filter:a", "atempo={speed}", "-c:v", "libx264", "-crf", "18", "{out}"] }]
+    ],
+    "estimate": "1x realtime",
+    "progress": "ffmpeg_progress",
+    "provenance": "own recipe",
+    "justification": "gap.md 6 Video: setpts=PTS/n slows by n and atempo=n changes audio by the same factor, so one option drives both halves of the speed change."
   }
 ]

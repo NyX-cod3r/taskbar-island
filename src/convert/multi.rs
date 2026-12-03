@@ -7,19 +7,25 @@
 //! through a private `Workspace`, and the final placement is a no-replace
 //! rename. Cleanup happens only when that workspace is dropped.
 
+#[cfg(test)]
 use std::ffi::OsString;
 use std::io::Read;
 use std::path::{Path, PathBuf};
 
 use crate::engines::output::{self, TargetFormat, Workspace};
+use crate::engines::CancelToken;
+#[cfg(test)]
 use crate::engines::{
-    self, exec, Action, AudioFormat, AudioOptimize, CancelToken, DocumentFormat, EngineError,
-    EngineId, EnginePaths, FileKind, ImageFormat, ImageOptimize, MultiOp, PdfTool, PresentFormat,
-    Progress, SheetFormat, Stage, VideoFormat, VideoOptimize, ZipOp,
+    self, exec, Action, AudioFormat, AudioOptimize, DocumentFormat, EngineError, EngineId,
+    EnginePaths, FileKind, ImageFormat, ImageOptimize, MultiOp, PdfTool, PresentFormat, Progress,
+    SheetFormat, Stage, VideoFormat, VideoOptimize, ZipOp,
 };
 
+#[cfg(test)]
 use super::detect::{self, SourceFormat};
-use super::jobs::{self, Created, Failure, Outcome};
+use super::jobs::{self, Created};
+#[cfg(test)]
+use super::jobs::{Failure, Outcome};
 
 // ------------------------------------------------------------- safety caps
 
@@ -46,6 +52,9 @@ const IMAGE_EXTENSIONS: &[&str] = &[
 // ------------------------------------------------------------------ dispatch
 
 /// Actions whose inputs must be processed together rather than one by one.
+/// Test-only since the recipe model: the queue groups a whole-selection
+/// recipe's inputs itself (`Step.native` + `min_inputs`).
+#[cfg(test)]
 pub fn is_whole_batch(action: Action) -> bool {
     matches!(
         action,
@@ -53,6 +62,7 @@ pub fn is_whole_batch(action: Action) -> bool {
     ) || action == Action::PdfTool(PdfTool::Merge)
 }
 
+#[cfg(test)]
 #[allow(clippy::too_many_arguments)]
 pub fn run_whole_batch(
     inputs: &[String],
@@ -111,7 +121,8 @@ pub fn run_whole_batch(
 
 // --------------------------------------------------------------------- merge
 
-/// Merge images or PDFs — never a mix, and never fewer than two files.
+/// Merge images or PDFs - never a mix, and never fewer than two files.
+#[cfg(test)]
 fn merge(inputs: &[String], paths: &EnginePaths, cancel: &CancelToken) -> Result<Created, String> {
     if inputs.len() < 2 {
         return Err("Select at least two files to merge.".into());
@@ -139,6 +150,7 @@ fn merge(inputs: &[String], paths: &EnginePaths, cancel: &CancelToken) -> Result
 
 /// Native path: every image becomes one page of a single PDF, in selection
 /// order (the shelf's order).
+#[cfg(test)]
 fn merge_images(inputs: &[String], cancel: &CancelToken) -> Result<Created, String> {
     let mut pages = Vec::with_capacity(inputs.len());
     for input in inputs {
@@ -157,6 +169,7 @@ fn merge_images(inputs: &[String], cancel: &CancelToken) -> Result<Created, Stri
 }
 
 /// Poppler's `pdfunite` first, qpdf as the automatic retry.
+#[cfg(test)]
 fn merge_pdfs(
     inputs: &[String],
     paths: &EnginePaths,
@@ -208,6 +221,7 @@ fn merge_pdfs(
 }
 
 /// `<first stem> merged.<ext>` beside the first input, collision-safe.
+#[cfg(test)]
 fn deliver_named(
     staged: &Path,
     inputs: &[String],
@@ -242,13 +256,25 @@ fn deliver_named(
 // ------------------------------------------------------------------- zip out
 
 /// Pack the whole selection into one archive beside the first input.
+#[cfg(test)]
 fn zip_create(inputs: &[String], cancel: &CancelToken) -> Result<Created, String> {
     if inputs.len() < 2 {
         return Err("Select at least two files to zip.".into());
     }
     let workspace = Workspace::new().map_err(|error| error.to_string())?;
     let staged = workspace.join("archive.zip");
-    let file = std::fs::File::create(&staged)
+    zip_write(inputs, &staged, cancel)?;
+    deliver_named(&staged, inputs, None, "zip")
+}
+
+/// Write the selection into `target` as a Deflated archive. Shared with the
+/// queue's `zip-create` native step, which delivers the file itself.
+pub(crate) fn zip_write(
+    inputs: &[String],
+    target: &Path,
+    cancel: &CancelToken,
+) -> Result<(), String> {
+    let file = std::fs::File::create(target)
         .map_err(|error| format!("The archive couldn't be created: {error}."))?;
     let mut writer = zip::ZipWriter::new(file);
     let options = zip::write::SimpleFileOptions::default()
@@ -276,8 +302,7 @@ fn zip_create(inputs: &[String], cancel: &CancelToken) -> Result<Created, String
     writer
         .finish()
         .map_err(|error| format!("The archive couldn't be finished: {error}."))?;
-
-    deliver_named(&staged, inputs, None, "zip")
+    Ok(())
 }
 
 fn unique_name(used: &mut Vec<String>, candidate: String) -> String {
@@ -308,7 +333,7 @@ fn unique_name(used: &mut Vec<String>, candidate: String) -> String {
 /// Extract an archive beside itself. Every name is validated before a single
 /// byte is written, the whole set is staged in the workspace, and only then
 /// is it moved into place — so a rejected entry leaves nothing behind.
-fn zip_extract(input: &str, cancel: &CancelToken) -> Result<Vec<Created>, String> {
+pub(crate) fn zip_extract(input: &str, cancel: &CancelToken) -> Result<Vec<Created>, String> {
     let path = Path::new(input);
     let dir = path
         .parent()
@@ -436,8 +461,28 @@ pub(crate) fn safe_entry_name(name: &str) -> Result<(), String> {
 
 // ------------------------------------------------------- native single-file
 
-/// CSV → JSON, built into the Native engine (§2.4).
+/// CSV → JSON, built into the Native engine (§2.4). The recipe model ships
+/// its own `csv-to-json` step (`native.rs`); this Action-era entry stays for
+/// the golden harness.
+#[cfg(test)]
 pub fn csv_to_json(input: &str) -> Result<Created, String> {
+    let out = csv_json_text(input)?;
+
+    let workspace = Workspace::new().map_err(|error| error.to_string())?;
+    let staged = workspace.join("out.json");
+    std::fs::write(&staged, out)
+        .map_err(|error| format!("The file couldn't be written: {error}."))?;
+    deliver_single(
+        &staged,
+        input,
+        "json",
+        TargetFormat::Sheet(SheetFormat::Json),
+    )
+}
+
+/// The JSON document for one CSV file, as text. Shared with the queue's
+/// `csv-to-json` native step, which writes it to its own staged path.
+pub(crate) fn csv_json_text(input: &str) -> Result<String, String> {
     let text = read_capped(input, 64 * 1024 * 1024)?;
     let rows = parse_delimited(&text);
     if rows.len() < 2 {
@@ -463,17 +508,7 @@ pub fn csv_to_json(input: &str) -> Result<Created, String> {
         out.push('}');
     }
     out.push_str("\n]\n");
-
-    let workspace = Workspace::new().map_err(|error| error.to_string())?;
-    let staged = workspace.join("out.json");
-    std::fs::write(&staged, out)
-        .map_err(|error| format!("The file couldn't be written: {error}."))?;
-    deliver_single(
-        &staged,
-        input,
-        "json",
-        TargetFormat::Sheet(SheetFormat::Json),
-    )
+    Ok(out)
 }
 
 /// DOCX / ODT / EPUB media unpack: every image inside the package lands in
@@ -561,6 +596,7 @@ pub fn unpack_document_images(input: &str) -> Result<Created, String> {
 
 /// The per-file action a batch op becomes for this input, or `None` when the
 /// op does not apply to this kind of file.
+#[cfg(test)]
 pub fn batch_action(op: MultiOp, input: &str) -> Option<Action> {
     let kind = detect::file_kind(input);
     match op {
@@ -589,6 +625,7 @@ pub fn batch_action(op: MultiOp, input: &str) -> Option<Action> {
 }
 
 /// Why a batch op skipped this file, when it did.
+#[cfg(test)]
 pub fn batch_skip_reason(op: MultiOp, input: &str) -> &'static str {
     if batch_action(op, input).is_some() {
         return "";
@@ -642,6 +679,7 @@ fn extracted(input: &str, output: PathBuf, bytes: u64) -> Created {
     }
 }
 
+#[cfg(test)]
 fn deliver_single(
     staged: &Path,
     input: &str,
@@ -724,6 +762,7 @@ fn json_string(value: &str) -> String {
 }
 
 /// A tool that sits beside a located engine executable.
+#[cfg(test)]
 fn sibling_tool(paths: &EnginePaths, engine: EngineId, name: &str) -> Option<PathBuf> {
     let exe = paths.location(engine)?;
     let sibling = exe.with_file_name(name);

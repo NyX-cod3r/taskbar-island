@@ -4965,80 +4965,14 @@ impl Painter {
             );
         }
 
-        // Tabs: 24 DIP icon-only pills in a 28 DIP strip, centered. §5: the
-        // strip is pointless when only one tab exists, so an empty tab list
-        // collapses it and the grid takes the space it leaves behind.
-        let strip_h = if c.tabs.is_empty() {
-            0.0
-        } else {
-            design::CONVERT_TABS_H + design::CONVERT_STACK_GAP
-        };
-        let tabs = RectD::new(
-            area.x,
-            header.bottom() + design::CONVERT_STACK_GAP,
-            area.w,
-            design::CONVERT_TABS_H,
-        );
-        let grid_y = header.bottom() + design::CONVERT_STACK_GAP + strip_h;
+        // The tab strip is gone with the recipe model (§6): the grid holds the
+        // quick row or the `more` list, so everything under the header is grid.
+        let grid_y = header.bottom() + design::CONVERT_STACK_GAP;
         let grid = RectD::new(area.x, grid_y, area.w, (area.bottom() - grid_y).max(0.0));
         match &c.state {
             ConvertState::Grid => {
-                let gap = design::CONVERT_TAB_GAP;
-                let count = c.tabs.len() as f32;
-                let strip_w = count * design::CONVERT_TAB + (count - 1.0).max(0.0) * gap;
-                let mut x = tabs.center_x() - strip_w * 0.5;
-                for tab in &c.tabs {
-                    let r = RectD::new(
-                        x,
-                        tabs.y + (tabs.h - design::CONVERT_TAB) * 0.5,
-                        design::CONVERT_TAB,
-                        design::CONVERT_TAB,
-                    );
-                    let element = Element::ConvertTab(tab.tab);
-                    let active = tab.tab == c.active_tab;
-                    let pressed = input.pressed_amount(element);
-                    if pressed.is_some() {
-                        self.fill_round(
-                            rt,
-                            pressed_rect(r, pressed),
-                            design::R_CONTROL,
-                            theme.convert_option_hover().with_alpha(alpha),
-                        );
-                    } else if active {
-                        self.fill_round(
-                            rt,
-                            r,
-                            design::R_CONTROL,
-                            theme.convert_tab_active().with_alpha(alpha),
-                        );
-                    } else if input.hovered(element) {
-                        self.fill_round(
-                            rt,
-                            r,
-                            design::R_CONTROL,
-                            theme.surface_button_hover().with_alpha(alpha),
-                        );
-                    }
-                    let fg = if active {
-                        theme.text_primary()
-                    } else {
-                        theme.text_secondary()
-                    };
-                    self.icon_center(
-                        rt,
-                        tab.tab.icon(),
-                        r,
-                        design::CONVERT_TAB_GLYPH,
-                        fg.with_alpha(alpha),
-                        input.scale,
-                        0.0,
-                    );
-                    hits.add(element, r, design::R_CONTROL);
-                    x += design::CONVERT_TAB + gap;
-                }
-
-                // Rows split the grid height: one row takes all of it (106),
-                // two rows share it (49 each), never below the 40 DIP minimum.
+                // Rows split the grid height: one row takes all of it, two
+                // rows share it, never below the 40 DIP minimum.
                 let visible = c.options.len().min(design::CONVERT_MAX_OPTIONS);
                 let rows = visible.div_ceil(design::CONVERT_OPTION_COLS).max(1);
                 let tile_h = ((grid.h - design::CONVERT_OPTION_GAP * (rows as f32 - 1.0))
@@ -5059,11 +4993,11 @@ impl Painter {
                         design::CONVERT_OPTION_W,
                         tile_h,
                     );
-                    let element = option.action.map(Element::ConvertOption);
+                    let element = option.tile.map(Element::ConvertTile);
                     let pressed = element.and_then(|e| input.pressed_amount(e));
                     let hovered = element.map(|e| input.hovered(e)).unwrap_or(false);
-                    let drop_target = c.drag_target.is_some() && option.action == c.drag_target;
-                    let a = if option.needs {
+                    let drop_target = c.drag_target.is_some() && option.tile == c.drag_target;
+                    let a = if option.needs.is_some() {
                         // §5 rule 3: not enough input yet — the tip says what.
                         alpha * design::CONVERT_NEEDS_A
                     } else if c.drag_target.is_some() && !drop_target {
@@ -5104,7 +5038,7 @@ impl Painter {
                             false,
                         );
                     }
-                    let fg = theme.text_primary().with_alpha(if option.action.is_some() {
+                    let fg = theme.text_primary().with_alpha(if option.tile.is_some() {
                         0.94 * a
                     } else {
                         0.55 * a
@@ -5334,6 +5268,47 @@ impl Painter {
         let dot = design::CONVERT_STAGE_ICON;
         let link = design::CONVERT_STAGE_LINK;
         let stage_y = area.y + 116.0;
+        if w.rows.len() > 1 {
+            // §3.5 the job list takes the room the stage dots leave: one line
+            // per row, as many as fit, in queue order. The aggregate percent
+            // above is the story of the rows below the cut.
+            let row_h = 20.0;
+            let max_rows = (((area.bottom() - stage_y).max(row_h)) / row_h).floor() as usize;
+            for (index, row) in w.rows.iter().take(max_rows.max(1)).enumerate() {
+                let y = stage_y + index as f32 * row_h;
+                let status_color = if row.failed {
+                    design::CONVERT_UNDO
+                } else if row.running {
+                    theme.convert_accent()
+                } else {
+                    theme.text_tertiary()
+                };
+                let status_w = self.measure(rt, &row.status, design::FONT_HINT, 600, 48.0);
+                self.text(
+                    rt,
+                    &row.status,
+                    RectD::new(area.right() - status_w, y, status_w, row_h),
+                    design::FONT_HINT,
+                    600,
+                    0,
+                    row_h,
+                    status_color.with_alpha(alpha),
+                    true,
+                );
+                self.text(
+                    rt,
+                    &row.name,
+                    RectD::new(area.x, y, (area.w - status_w - 10.0).max(0.0), row_h),
+                    design::FONT_HINT,
+                    400,
+                    0,
+                    row_h,
+                    theme.text_secondary().with_alpha(alpha),
+                    true,
+                );
+            }
+            return;
+        }
         let mut x = area.x;
         for index in 0..3usize {
             let circle = RectD::new(x, stage_y, dot, dot);

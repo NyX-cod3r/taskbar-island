@@ -405,12 +405,12 @@ pub const SHELF_NAME_ALPHA: f32 = 0.72;
 
 // Convert card
 /// The card uses the shared content rect from `card_content_rect()`. Stack:
-/// 28 header + 8 + 28 tabs + 8 + grid (fills the rest of the column).
+/// 28 header + 8 + grid (fills the rest of the column; the recipe model has
+/// no tab strip, so the grid owns the whole band below the header).
 pub const CONVERT_INNER_W: f32 = FLY_W - CARD_CONTENT_X - CARD_PAD * 2.0;
 pub const CONVERT_INNER_H: f32 = FLY_H - CARD_PAD * 2.0;
 pub const CONVERT_STACK_GAP: f32 = 8.0;
-pub const CONVERT_STACK_H: f32 =
-    CONVERT_HEADER_H + CONVERT_STACK_GAP + CONVERT_TABS_H + CONVERT_STACK_GAP + CONVERT_OPTIONS_H;
+pub const CONVERT_STACK_H: f32 = CONVERT_HEADER_H + CONVERT_STACK_GAP + CONVERT_OPTIONS_H;
 
 /// Header: 24 DIP thumb/type tile, one truncated name line, close glyph.
 pub const CONVERT_HEADER_H: f32 = 28.0;
@@ -526,15 +526,9 @@ pub const CLIP_SCROLL_STEP: f32 = CLIP_ROW_STRIDE * 2.0;
 pub const FONT_MONO: &str = "Cascadia Mono";
 pub const FONT_MONO_FALLBACK: &str = "Consolas";
 
-/// Segmented, icon-only tab strip: 2 DIP padding around 24 DIP tabs.
-pub const CONVERT_TABS_H: f32 = 28.0;
-pub const CONVERT_TAB: f32 = 24.0;
-pub const CONVERT_TAB_GAP: f32 = 2.0;
-pub const CONVERT_TAB_GLYPH: f32 = 15.0;
-
 /// Options: 5 columns, 8 DIP gap; the rows split the grid height (one row of
-/// 104 DIP, two rows of 48 DIP — never below the 40 DIP minimum).
-pub const CONVERT_OPTIONS_H: f32 = 104.0;
+/// 140 DIP, two rows of 66 DIP — never below the 40 DIP minimum).
+pub const CONVERT_OPTIONS_H: f32 = 140.0;
 pub const CONVERT_OPTION_COLS: usize = 5;
 pub const CONVERT_OPTION_H: f32 = 40.0;
 pub const CONVERT_OPTION_GAP: f32 = 8.0;
@@ -771,7 +765,14 @@ pub const PILL_BORDER_ACTIVE_A: f32 = 0.55;
 pub const PILL_BORDER_DRAG_A: f32 = 0.90;
 pub const DRAG_FILL_A: f32 = 0.14;
 pub const FLY_FILL: Color = rgb(0x28, 0x28, 0x28);
-pub const FLY_FILL_A: f32 = 0.95;
+/// The card surface is fully opaque. It used to be 0.95, and that missing
+/// 5 % was enough to read text sitting behind an open card — which is
+/// precisely what Windows' own flyouts never allow. DWM's acrylic backdrop
+/// is not a route back to glass: measured behind this window style it
+/// floods the whole window *rect* (the region is ignored, so it would cover
+/// the pill span and the shadow halo too) and paints a flat colour rather
+/// than a blur. So the card carries its own material at full opacity.
+pub const FLY_FILL_A: f32 = 1.0;
 pub const FLY_BORDER_A: f32 = 0.09;
 pub const TEXT_PRIMARY_A: f32 = 1.0;
 pub const TEXT_PILL_LABEL_A: f32 = 0.94;
@@ -816,21 +817,9 @@ pub const CONVERT_NEEDS_A: f32 = 0.4;
 pub const CONVERT_OPTION_FILL: Color = rgb(0x30, 0x30, 0x30);
 pub const CONVERT_OPTION_BORDER: Color = rgb(0x3A, 0x3A, 0x3A);
 pub const CONVERT_OPTION_HOVER: Color = rgb(0x3B, 0x3B, 0x3B);
-pub const CONVERT_TAB_ACTIVE: Color = Color {
-    r: 0x8F as f32 / 255.0,
-    g: 0xA6 as f32 / 255.0,
-    b: 0xD6 as f32 / 255.0,
-    a: 0.26,
-};
 pub const LIGHT_CONVERT_OPTION_FILL: Color = rgb(0xEC, 0xEC, 0xEC);
 pub const LIGHT_CONVERT_OPTION_BORDER: Color = rgb(0xDC, 0xDC, 0xDC);
 pub const LIGHT_CONVERT_OPTION_HOVER: Color = rgb(0xE2, 0xE2, 0xE2);
-pub const LIGHT_CONVERT_TAB_ACTIVE: Color = Color {
-    r: 0x46 as f32 / 255.0,
-    g: 0x5E as f32 / 255.0,
-    b: 0x99 as f32 / 255.0,
-    a: 0.20,
-};
 
 // Expanded card surfaces (v0.4 Â§3.1). The card shell keeps its existing
 // material; only the rail and divider are new.
@@ -997,12 +986,9 @@ impl RectD {
 // Layout invariants, checked at compile time in every build: the convert
 // stack exactly fills the shared content column, the three cards share one
 // inner width, and every grid row keeps the 40 DIP tile minimum (one row
-// takes the whole 104 DIP grid, two rows split it 48/48).
+// takes the whole 140 DIP grid, two rows split it 66/66).
 const _: () = assert!(CONVERT_STACK_H == CONVERT_INNER_H);
-const _: () = assert!(
-    CONVERT_OPTIONS_H
-        == CONVERT_INNER_H - CONVERT_HEADER_H - CONVERT_TABS_H - CONVERT_STACK_GAP * 2.0
-);
+const _: () = assert!(CONVERT_OPTIONS_H == CONVERT_INNER_H - CONVERT_HEADER_H - CONVERT_STACK_GAP);
 const _: () = assert!(SHELF_INNER_W == CLIP_INNER_W && SHELF_INNER_W == CONVERT_INNER_W);
 const _: () = assert!(SHELF_ROW_H * 2.0 - SHELF_TILE_GAP <= SHELF_VIEW_H);
 const _: () = assert!(CONVERT_OPTIONS_H >= CONVERT_OPTION_H);
@@ -1468,25 +1454,24 @@ mod tests {
         assert_eq!(TOOLTIP_SUB_FONT, 11.0);
     }
 
-    /// Convert stack on the shared content rect: 28 header + 8 + 28 tabs +
-    /// 8 + a 104 DIP grid that fills the column (176 exactly), five 62.52 DIP
-    /// tiles per row, 8 DIP gaps.
+    /// Convert stack on the shared content rect: 28 header + 8 + a 140 DIP
+    /// grid that fills the column (176 exactly), five 62.52 DIP tiles per
+    /// row, 8 DIP gaps. The recipe model has no tab strip, so the grid takes
+    /// the band the strip used to hold.
     #[test]
-    fn convert_stack_matches_v06() {
+    fn convert_stack_fills_the_shared_column() {
         close(CONVERT_INNER_W, 344.6);
         assert_eq!(CONVERT_INNER_H, 176.0);
         assert_eq!(CONVERT_HEADER_H, 28.0);
-        assert_eq!(CONVERT_TABS_H, 28.0);
-        assert_eq!(CONVERT_OPTIONS_H, 104.0);
+        assert_eq!(CONVERT_OPTIONS_H, 140.0);
         assert_eq!(CONVERT_STACK_GAP, 8.0);
         assert_eq!(CONVERT_STACK_H, 176.0);
         assert_eq!(CONVERT_OPTION_COLS, 5);
         assert_eq!(CONVERT_OPTION_GAP, 8.0);
         close(CONVERT_OPTION_W, 62.52);
-        // One row takes the whole grid; two rows split it (48 DIP each) —
+        // One row takes the whole grid; two rows split it (66 DIP each) -
         // both checked at compile time with the layout invariants above.
-        assert_eq!(CONVERT_OPTIONS_H, 104.0);
-        assert_eq!((CONVERT_OPTIONS_H - CONVERT_OPTION_GAP) / 2.0, 48.0);
+        assert_eq!((CONVERT_OPTIONS_H - CONVERT_OPTION_GAP) / 2.0, 66.0);
         assert_eq!(CONVERT_MAX_OPTIONS, 10);
     }
 

@@ -10,11 +10,12 @@ deleted by the v0.9 cleanup (`docs/cleanup-plan.md`).
 ## Rust gates (current, v0.13)
 
 Branch `v0.13.0` — the Convert rebuild's non-UI layer (recipe registry,
-capability probe, detection, job queue) — evidence from 2026-12-01:
+capability probe, detection, job queue) plus the Convert UI migration and the
+opaque card fill — evidence from 2026-12-02:
 
-| Gate | Command | Result (2026-12-01) |
+| Gate | Command | Result (2026-12-02) |
 | --- | --- | --- |
-| Unit/integration tests | `cargo test` | **379 passed, 0 failed, 2 ignored** |
+| Unit/integration tests | `cargo test` | **369 passed, 0 failed, 2 ignored** |
 | Clippy | `cargo clippy --all-targets -- -D warnings` | Clean, no diagnostics |
 | Format | `cargo fmt --all` (then `--check`) | Clean, no diffs |
 | Release build | `tools\build.ps1 -Mode Installer` | Green, manifest gate passed (`exactly one <assembly> root including <msix>`), `dist\TaskbarIsland-Setup.exe` for 0.13.0 |
@@ -27,8 +28,8 @@ capability probe, detection, job queue) — evidence from 2026-12-01:
 | §4 requirement | Test | Result |
 | --- | --- | --- |
 | Golden corpus (<1 MB, own/public domain) | `tests/corpus/` (14 files) + `convert::golden` rows | rows run, or print `SKIP` when the engine is absent (PDF/OCR rows skip here — no poppler/qpdf/gs/soffice, tesseract has 0 languages) |
-| Every recipe builds argv from defaults | `recipe::tests::every_recipe_builds_argv_with_defaults` | pass — 73 recipes, no `{placeholder}` survives |
-| Once per non-default option value | `recipe::tests::every_non_default_option_value_builds_clean_argv` | pass — 57 overrides (the password has no argv form by design) |
+| Every recipe builds argv from defaults | `recipe::tests::every_recipe_builds_argv_with_defaults` | pass — 114 recipes, no `{placeholder}` survives |
+| Once per non-default option value | `recipe::tests::every_non_default_option_value_builds_clean_argv` | pass — 69 overrides (70 options, the password has no argv form by design) |
 | Catalog command-line match | `recipe::tests::catalog_entries_match_the_command_catalog` | pass — the 2 catalog ids match `command-catalog.json` token for token |
 | Awkward paths (leading dash, spaces, `&`, `%`, Unicode, >260 chars) | `recipe::tests::awkward_paths_stay_single_argv_items` | pass — each stays exactly one argv item |
 | Compress-to-size within 5 % (8/25/50 MB) | `queue::tests::compress_to_size_lands_within_five_percent` (real two-pass through the queue) | pass — **−2.0 % / −2.7 % / −3.0 %** |
@@ -41,8 +42,9 @@ capability probe, detection, job queue) — evidence from 2026-12-01:
 | Same-kind batch vs mixed side-by-side groups | `detect::tests::same_kind_drops_form_one_batch_and_mixed_drops_group` | pass |
 | GPU toggle only when the probe passed | `recipe::tests::gpu_toggle_is_conditional_and_capability_gated` + `queue::tests::gpu_falls_back_when_the_probe_loses_the_encoder` | pass — data gate (`enable_if`) plus a queue-side fallback to software |
 | Presets / provenance / justifications | `recipe::tests::presets_apply_over_current_values`, `own_recipes_carry_a_justification` | pass |
-| Recipe data <300 KB (§3.7) | `recipe::tests::recipe_data_fits_the_budget` | pass — **57.6 KB** |
+| Recipe data <300 KB (§3.7) | `recipe::tests::recipe_data_fits_the_budget` | pass — **93,606 bytes** (91.4 KB across 8 files) |
 | Probe budget (§3.7) | `engines::probe::tests::probe_timing_reports_warm_and_cold_loads` | warm **8.4 ms**; cold **4.10 s** — deviation, see below |
+| Opaque card: no text readable through an open card | `theme::tests::card_fill_never_lets_the_desktop_through` | pass — `Theme::fly_fill()` is `a = 1.0` in both taskbar tones (`design::FLY_FILL_A`, was 0.95); why DWM's acrylic backdrop was rejected: `tools/spike-acrylic/RESULTS.md` |
 | Build-time schema | `build.rs` (runs on every build) | pass |
 
 ### Not tested this pass (v0.13)
@@ -54,9 +56,15 @@ capability probe, detection, job queue) — evidence from 2026-12-01:
   queue keeps at most 20 finished rows by design, but the RSS cycle was not
   measured.
 - **DPI 100/125/150 % × light/dark, top/bottom taskbar, fullscreen, Explorer
-  restart, TranslucentTB** were not re-run: v0.13 changes no UI code (the diff
-  touches no `view`/`render`/`window`/`anchor`/`design` file). The matrix rides
-  along with the Convert UI slice.
+  restart, TranslucentTB** were not re-run. They can no longer ride along for
+  free: v0.13 migrates the Convert card onto the shared grid **and** changes
+  `design.rs`/`theme.rs` to make the card fill opaque, so the matrix has to be
+  run before release instead of being assumed unchanged.
+- **The opaque card was seen only on this machine** (`EnableTransparency = 0`,
+  dark). The fill is 1.0 so there is nothing to see through either way, but no
+  second machine and no Transparency-effects-ON run was done;
+  `tools/spike-acrylic/RESULTS.md` records why DWM's acrylic backdrop was
+  rejected rather than used.
 - **Cold probe 4.10 s vs the <2 s budget** (§3.7): the mandated 64×64 HW
   test-encode (4 s per-attempt cap) dominates a cold cache. Warm probes — every
   launch after the first — are 8.4 ms. Owner decision recorded in

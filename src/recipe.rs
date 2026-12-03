@@ -25,6 +25,14 @@ pub const SOURCES: &[(&str, &str)] = &[
     ("audio", include_str!("../assets/recipes/audio.json")),
     ("document", include_str!("../assets/recipes/document.json")),
     ("pdf", include_str!("../assets/recipes/pdf.json")),
+    (
+        "spreadsheet",
+        include_str!("../assets/recipes/spreadsheet.json"),
+    ),
+    (
+        "presentation",
+        include_str!("../assets/recipes/presentation.json"),
+    ),
     ("ocr", include_str!("../assets/recipes/ocr.json")),
 ];
 
@@ -182,10 +190,23 @@ pub enum Token {
 #[derive(Debug, Clone)]
 pub struct Step {
     pub engine: EngineId,
+    /// Only on `engine: "native"`: the built-in operation to run instead of a
+    /// command line (`images-to-pdf`, `zip-create`, …). The queue dispatches
+    /// on it; see `convert::native::OPS`, which `recipe_schema` mirrors.
+    pub native: Option<String>,
+    /// Which sibling executable of `engine` to run, when the engine is a
+    /// *family* rather than one program: Poppler ships `pdftotext`, `pdftoppm`,
+    /// `pdfseparate` and `pdfimages`, and `EnginePaths::location(Poppler)` only
+    /// ever points at `pdftotext.exe`. `None` means the engine's own binary.
+    pub tool: Option<String>,
     pub argv: Vec<Token>,
     /// A path the engine writes instead of `{out}` (LibreOffice's `--outdir`
     /// mode). The queue moves it into place after the step succeeds.
     pub produce: Option<String>,
+    /// On a step whose `produce` is a *directory* (split pages, extracted
+    /// images): the word the folder is named after beside the input, so it
+    /// lands as `name_pages` / `name_images` / `name_slides`.
+    pub folder: Option<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -248,6 +269,8 @@ pub struct Recipe {
     pub accepts: Vec<InputKind>,
     pub input_exts: Vec<String>,
     pub output_ext: String,
+    /// Smallest selection the recipe is offered for; `1` for everything.
+    pub min_inputs: u32,
     pub engines: Vec<EngineCandidate>,
     pub options: Vec<OptionSpec>,
     pub presets: Vec<Preset>,
@@ -287,7 +310,39 @@ impl Recipe {
     }
 
     pub fn visible(&self, caps: &CapabilityTable) -> bool {
-        self.best_engine(caps).is_some()
+        if self.best_engine(caps).is_none() {
+            return false;
+        }
+        // A chain (Tesseract -> Pandoc, Poppler -> Pandoc, Pandoc ->
+        // LibreOffice) is hidden whole when one of its links is missing:
+        // §3.1 hides a recipe that cannot run, it never shows one that then
+        // fails. Native needs no engine at all.
+        //
+        // Each link must clear its own `requires`, not merely be installed:
+        // `ocr.image.to.md` also lists Pandoc as a candidate, so with zero
+        // OCR languages `best_engine` would pick Pandoc and the recipe would
+        // show — then die on its Tesseract phase. The step's engine must have
+        // a candidate that actually passes.
+        self.steps.iter().flatten().all(|step| {
+            step.engine == EngineId::Native
+                || self.engines.iter().any(|candidate| {
+                    candidate.id == step.engine
+                        && requirements_met(candidate, caps.get(candidate.id))
+                })
+        })
+    }
+
+    /// Whether this recipe's `input_exts` covers the input's extension. An
+    /// empty list (or an unknown extension) keeps the recipe eligible, so the
+    /// filter can only ever remove a recipe that names extensions it cannot
+    /// read — never one that would have worked (§3.2 detection feeds this).
+    pub fn reads(&self, ext: Option<&str>) -> bool {
+        match ext {
+            None => true,
+            Some(ext) => {
+                self.input_exts.is_empty() || self.input_exts.iter().any(|item| item == ext)
+            }
+        }
     }
 
     pub fn option(&self, name: &str) -> Option<&OptionSpec> {
@@ -509,19 +564,40 @@ impl Registry {
         self.recipes.iter().find(|recipe| recipe.id == id)
     }
 
-    /// Every recipe the probe can run for this input kind, quick tiles first.
-    pub fn visible(&self, kind: InputKind, caps: &CapabilityTable) -> Vec<&Recipe> {
+    /// Every recipe the probe can run for this input kind and extension,
+    /// quick tiles first.
+    pub fn visible(
+        &self,
+        kind: InputKind,
+        ext: Option<&str>,
+        caps: &CapabilityTable,
+    ) -> Vec<&Recipe> {
         self.recipes
             .iter()
-            .filter(|recipe| recipe.accepts.contains(&kind) && recipe.visible(caps))
+            .filter(|recipe| {
+                recipe.accepts.contains(&kind) && recipe.reads(ext) && recipe.visible(caps)
+            })
             .collect()
     }
 
     /// The six Quick tiles (or fewer when an engine is missing).
-    pub fn quick(&self, kind: InputKind, caps: &CapabilityTable) -> Vec<&Recipe> {
-        self.visible(kind, caps)
+    pub fn quick(
+        &self,
+        kind: InputKind,
+        ext: Option<&str>,
+        caps: &CapabilityTable,
+    ) -> Vec<&Recipe> {
+        self.visible(kind, ext, caps)
             .into_iter()
             .filter(|recipe| recipe.group == Group::Quick)
+            .collect()
+    }
+
+    /// The `more` group behind "More", in category order then file order.
+    pub fn more(&self, kind: InputKind, ext: Option<&str>, caps: &CapabilityTable) -> Vec<&Recipe> {
+        self.visible(kind, ext, caps)
+            .into_iter()
+            .filter(|recipe| recipe.group == Group::More)
             .collect()
     }
 
@@ -621,6 +697,18 @@ fn parse_recipe(value: &Json) -> Result<Recipe, String> {
             None => Vec::new(),
         },
         output_ext: text(fields, "output_ext")?,
+        // A recipe that only makes sense for a batch (zip the selection) is
+        // hidden until the selection has that many files.
+        min_inputs: match fields.iter().find(|(key, _)| key == "min_inputs") {
+            Some((_, value)) => {
+                let count = value.as_f64().ok_or("min_inputs must be a number")?;
+                if count.fract() != 0.0 || !(2.0..=500.0).contains(&count) {
+                    return Err("min_inputs must be a whole number in 2..=500".into());
+                }
+                count as u32
+            }
+            None => 1,
+        },
         engines,
         options,
         presets,
@@ -773,14 +861,26 @@ fn parse_step(value: &Json) -> Result<Step, String> {
         "ghostscript" => EngineId::Ghostscript,
         other => return Err(format!("unknown step engine {other}")),
     };
-    let argv = array(fields, "argv")?
-        .iter()
-        .map(parse_token)
-        .collect::<Result<Vec<_>, _>>()?;
+    let native = optional_text(fields, "native");
+    // A native step names an operation, not a command line, so `argv` is
+    // optional there and required everywhere else.
+    let argv = if fields.iter().any(|(name, _)| name == "argv") {
+        array(fields, "argv")?
+            .iter()
+            .map(parse_token)
+            .collect::<Result<Vec<_>, _>>()?
+    } else if native.is_some() {
+        Vec::new()
+    } else {
+        return Err("missing array \"argv\"".into());
+    };
     Ok(Step {
         engine,
+        native,
+        tool: optional_text(fields, "tool"),
         argv,
         produce: optional_text(fields, "produce"),
+        folder: optional_text(fields, "folder"),
     })
 }
 
@@ -1038,7 +1138,17 @@ mod tests {
         for recipe in registry().all() {
             let phases = argv_for(recipe, &[], &[]);
             assert!(!phases.is_empty(), "{} has no steps", recipe.id);
-            for argv in &phases {
+            for (step, argv) in recipe.steps.iter().flatten().zip(&phases) {
+                // A native step names an operation, not a command line, so it
+                // deliberately carries no argv (§3.5).
+                if step.native.is_some() {
+                    assert!(
+                        argv.is_empty(),
+                        "{} built argv for a native step",
+                        recipe.id
+                    );
+                    continue;
+                }
                 assert!(!argv.is_empty(), "{} built an empty argv", recipe.id);
                 for item in argv {
                     assert!(
@@ -1109,9 +1219,10 @@ mod tests {
                 checked += 1;
             }
         }
-        // 58 options ship; one is the password (no argv form), so 57 override
-        // runs must have happened.
-        assert!(checked >= 55, "only {checked} option overrides");
+        // 70 options ship; one is the password (no argv form by design), so 69
+        // override runs must have happened. The floor catches an option kind
+        // that quietly stops producing a non-default value.
+        assert!(checked >= 69, "only {checked} option overrides");
     }
 
     #[test]
@@ -1324,8 +1435,8 @@ mod tests {
     fn recipes_hide_when_the_engine_is_missing() {
         let registry = registry();
         let empty = CapabilityTable::default();
-        assert!(registry.visible(InputKind::Image, &empty).is_empty());
-        assert!(registry.visible(InputKind::Video, &empty).is_empty());
+        assert!(registry.visible(InputKind::Image, None, &empty).is_empty());
+        assert!(registry.visible(InputKind::Video, None, &empty).is_empty());
 
         let mut caps = CapabilityTable::default();
         let mut ffmpeg = EngineCapabilities {
@@ -1357,14 +1468,14 @@ mod tests {
         .collect();
         caps.set(EngineId::Ffmpeg, ffmpeg);
 
-        let images = registry.visible(InputKind::Image, &caps);
+        let images = registry.visible(InputKind::Image, None, &caps);
         assert!(!images.is_empty(), "image recipes should show");
-        assert!(registry.quick(InputKind::Image, &caps).len() <= 6);
+        assert!(registry.quick(InputKind::Image, None, &caps).len() <= 6);
 
         // A recipe whose `requires` encoder is absent is hidden, not disabled.
         assert!(
             !registry
-                .visible(InputKind::Image, &caps)
+                .visible(InputKind::Image, None, &caps)
                 .iter()
                 .any(|recipe| recipe.id == "image.to.avif"),
             "libaom-av1 was not in the test table"
@@ -1381,19 +1492,66 @@ mod tests {
         ocr_caps.set(EngineId::Tesseract, tesseract.clone());
         assert!(
             !registry
-                .visible(InputKind::Image, &ocr_caps)
+                .visible(InputKind::Image, None, &ocr_caps)
                 .iter()
                 .any(|recipe| recipe.id.starts_with("ocr.")),
             "OCR must hide while the probe reports zero languages"
         );
         tesseract.ocr_languages = vec!["eng".into()];
-        ocr_caps.set(EngineId::Tesseract, tesseract);
+        ocr_caps.set(EngineId::Tesseract, tesseract.clone());
         assert!(
             registry
-                .visible(InputKind::Image, &ocr_caps)
+                .visible(InputKind::Image, None, &ocr_caps)
                 .iter()
                 .any(|recipe| recipe.id == "ocr.image.to.txt"),
             "one probed language must reveal the OCR recipes"
+        );
+
+        // The chain's weakest link decides. `ocr.image.to.md` and
+        // `ocr.image.to.docx` also list Pandoc as a candidate, so Pandoc
+        // installed + zero OCR languages must keep them hidden (they would
+        // show and then die on the Tesseract phase), and Tesseract with a
+        // language but no Pandoc must hide them too (the second phase has
+        // nowhere to run) while the single-phase TXT recipe still shows.
+        let mut chain_caps = CapabilityTable::default();
+        chain_caps.set(
+            EngineId::Pandoc,
+            EngineCapabilities {
+                installed: true,
+                ..EngineCapabilities::default()
+            },
+        );
+        let zero_languages = EngineCapabilities {
+            installed: true,
+            ..EngineCapabilities::default()
+        };
+        chain_caps.set(EngineId::Tesseract, zero_languages);
+        assert!(
+            !registry
+                .visible(InputKind::Image, None, &chain_caps)
+                .iter()
+                .any(|recipe| recipe.id == "ocr.image.to.md"),
+            "Pandoc must not mask a Tesseract phase that cannot run"
+        );
+        chain_caps.set(EngineId::Tesseract, tesseract.clone());
+        let chains = registry.visible(InputKind::Image, None, &chain_caps);
+        assert!(
+            chains.iter().any(|recipe| recipe.id == "ocr.image.to.md"),
+            "Tesseract with a language plus Pandoc reveals the chains"
+        );
+
+        // ...but without Pandoc the chains hide whole while the single-phase
+        // TXT recipe still shows.
+        let mut no_pandoc = CapabilityTable::default();
+        no_pandoc.set(EngineId::Tesseract, tesseract);
+        let chains = registry.visible(InputKind::Image, None, &no_pandoc);
+        assert!(
+            !chains.iter().any(|recipe| recipe.id == "ocr.image.to.docx"),
+            "a chain hides whole while its Pandoc link is missing"
+        );
+        assert!(
+            chains.iter().any(|recipe| recipe.id == "ocr.image.to.txt"),
+            "the single-phase OCR recipe does not need Pandoc"
         );
     }
 

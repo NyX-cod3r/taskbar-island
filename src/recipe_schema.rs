@@ -26,6 +26,16 @@ const ENGINES: &[&str] = &[
     "ghostscript",
 ];
 
+/// Must match `convert::native::OPS`'s lowercase spelling; a test in
+/// `convert::native` asserts the two lists agree.
+pub(crate) const NATIVE_OPS: &[&str] = &[
+    "images-to-pdf",
+    "csv-to-json",
+    "zip-create",
+    "zip-extract",
+    "unpack-images",
+];
+
 /// Must match `engines::FileKind`'s lowercase spelling, plus `ocr`.
 const CATEGORIES: &[&str] = &[
     "image",
@@ -190,6 +200,17 @@ fn check_recipe(
                 )),
                 None => errors.push(format!("{at}: \"input_exts\" entries must be strings")),
             }
+        }
+    }
+
+    // A batch-only recipe (zip the selection) says the least it needs.
+    if let Some(value) = get("min_inputs") {
+        match value.as_f64() {
+            Some(count) if count.fract() == 0.0 && (2.0..=500.0).contains(&count) => {}
+            Some(_) => errors.push(format!(
+                "{at}: \"min_inputs\" must be a whole number in 2..=500"
+            )),
+            None => errors.push(format!("{at}: \"min_inputs\" must be a number")),
         }
     }
 
@@ -408,6 +429,31 @@ fn check_step(
         None => errors.push(format!("{at}: missing \"engine\"")),
     }
 
+    // A native step names a built-in operation instead of running an
+    // executable, so it carries neither a command line nor a sibling tool nor
+    // an engine-written path (3.1). Every other engine is the opposite.
+    if get("engine").and_then(Json::as_str) == Some("native") {
+        match get("native") {
+            Some(Json::Str(name)) if NATIVE_OPS.contains(&name.as_str()) => {}
+            Some(Json::Str(name)) => {
+                errors.push(format!("{at}: unknown native operation \"{name}\""))
+            }
+            Some(_) => errors.push(format!("{at}: \"native\" must be a string")),
+            None => errors.push(format!(
+                "{at}: a native step must name a \"native\" operation"
+            )),
+        }
+        for key in ["argv", "tool", "produce", "folder"] {
+            if get(key).is_some() {
+                errors.push(format!("{at}: a native step has no \"{key}\""));
+            }
+        }
+        return;
+    }
+    if get("native").is_some() {
+        errors.push(format!("{at}: \"native\" is only valid on a native step"));
+    }
+
     let Some(argv) = get("argv").and_then(Json::as_array) else {
         errors.push(format!("{at}: missing \"argv\" token array"));
         return;
@@ -427,6 +473,30 @@ fn check_step(
                 }
             }
             None => errors.push(format!("{at}: \"produce\" must be a string")),
+        }
+    }
+
+    // A family engine (Poppler ships pdftoppm/pdfseparate/pdfimages next to
+    // the located pdftotext) names the sibling binary to run instead.
+    if let Some((_, tool)) = step.iter().find(|(name, _)| name == "tool") {
+        match tool.as_str() {
+            Some(name) if !name.is_empty() && !name.contains(['/', '\\', '{', '}']) => {}
+            Some(_) => errors.push(format!("{at}: \"tool\" must be a bare executable name")),
+            None => errors.push(format!("{at}: \"tool\" must be a string")),
+        }
+    }
+    // A step that leaves a directory behind (`produce` names it) says which
+    // word the folder takes beside the input: `report_pages`, `report_images`.
+    if let Some((_, folder)) = step.iter().find(|(name, _)| name == "folder") {
+        match folder.as_str() {
+            Some(name) if !name.is_empty() && name.chars().all(is_folder_word) => {}
+            Some(_) => errors.push(format!(
+                "{at}: \"folder\" must be a lowercase word (pages, images, slides)"
+            )),
+            None => errors.push(format!("{at}: \"folder\" must be a string")),
+        }
+        if get("produce").is_none() {
+            errors.push(format!("{at}: \"folder\" needs a \"produce\" path"));
         }
     }
     for (position, token) in argv.iter().enumerate() {
@@ -830,6 +900,12 @@ fn is_option_name(name: &str) -> bool {
         && name
             .chars()
             .all(|c| c.is_ascii_lowercase() || c.is_ascii_digit() || c == '-' || c == '_')
+}
+
+/// A folder word joins the input's stem as `name_<word>`; it must not carry a
+/// path, a brace or a space (§3.5 output naming).
+fn is_folder_word(c: char) -> bool {
+    c.is_ascii_lowercase() || c.is_ascii_digit() || c == '_' || c == '-'
 }
 
 fn is_extension(ext: &str) -> bool {

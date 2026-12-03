@@ -43,7 +43,7 @@
     "id": "audio.to.flac",
     "title": "FLAC",
     "icon": "audio",
-    "group": "quick",
+    "group": "more",
     "category": "audio",
     "accepts": ["audio"],
     "input_exts": ["wav", "mp3", "m4a", "ogg", "opus", "aiff", "wma"],
@@ -62,7 +62,7 @@
     "id": "audio.to.m4a",
     "title": "M4A",
     "icon": "audio",
-    "group": "quick",
+    "group": "more",
     "category": "audio",
     "accepts": ["audio"],
     "input_exts": ["wav", "mp3", "flac", "ogg", "opus", "aiff", "wma"],
@@ -186,7 +186,7 @@
     "id": "audio.trim",
     "title": "Trim",
     "icon": "trim",
-    "group": "quick",
+    "group": "more",
     "category": "audio",
     "accepts": ["audio"],
     "input_exts": ["mp3", "wav", "flac", "m4a", "ogg", "opus", "aiff"],
@@ -221,5 +221,66 @@
     "progress": "ffmpeg_progress",
     "provenance": "own recipe",
     "justification": "§3.4 preprocessing: ffmpeg's loudnorm filter at the -16 LUFS streaming target."
+  },
+  {
+    "id": "audio.to.wma",
+    "title": "WMA",
+    "icon": "audio",
+    "group": "more",
+    "category": "audio",
+    "accepts": ["audio"],
+    "input_exts": ["wav", "mp3", "flac", "m4a", "ogg", "opus", "aiff"],
+    "output_ext": "wma",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": ["wmav2"] }],
+    "options": [
+      { "name": "bitrate", "type": "choice", "label": "Bitrate", "values": ["64", "128", "192", "256"], "default": "128", "unit": "kbps" }
+    ],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-i", "{in}", "-vn", "-c:a", "wmav2", "-b:a", "{bitrate}k", "{out}"] }]
+    ],
+    "estimate": "instant",
+    "progress": "ffmpeg_progress",
+    "provenance": "own recipe",
+    "justification": "capability-matrix.md Audio x WMA: the asf muxer with wmav2/wmav1 is the probed pair (probe.rs gates AudioFormat::Wma on it)."
+  },
+  {
+    "id": "audio.mono",
+    "title": "Mono",
+    "icon": "audio",
+    "group": "quick",
+    "category": "audio",
+    "accepts": ["audio"],
+    "input_exts": ["wav", "mp3", "flac", "m4a", "ogg", "opus", "aiff", "wma"],
+    "output_ext": "{ext}",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": [] }],
+    "options": [],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-i", "{in}", "-vn", "-ac", "1", "{out}"] }]
+    ],
+    "estimate": "instant",
+    "progress": "ffmpeg_progress",
+    "provenance": "own recipe",
+    "justification": "gap.md §6 Audio: -ac 1 asks ffmpeg for its own stereo downmix, which is a no-op on a source that is already mono."
+  },
+  {
+    "id": "audio.trim.silence",
+    "title": "Trim silence",
+    "icon": "trim",
+    "group": "more",
+    "category": "audio",
+    "accepts": ["audio"],
+    "input_exts": ["wav", "mp3", "flac", "m4a", "ogg", "opus", "aiff"],
+    "output_ext": "{ext}",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": [] }],
+    "options": [
+      { "name": "threshold", "type": "stepper", "label": "Below", "min": -80, "max": -20, "default": -50, "unit": "dBFS" }
+    ],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-i", "{in}", "-vn", "-af", "silenceremove=start_periods=1:start_threshold={threshold}dB:start_silence=0.1,areverse,silenceremove=start_periods=1:start_threshold={threshold}dB:start_silence=0.1,areverse", "{out}"] }]
+    ],
+    "estimate": "1x realtime",
+    "progress": "ffmpeg_progress",
+    "provenance": "own recipe",
+    "justification": "gap.md §6 Audio: silenceremove on the head, then the same filter on the reversed tail, is ffmpeg's documented way to trim leading and trailing silence."
   }
 ]

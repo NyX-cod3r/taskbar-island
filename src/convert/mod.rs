@@ -8,7 +8,7 @@
 pub mod detect;
 pub mod jobs;
 pub mod multi;
-pub mod options;
+pub mod native;
 // §3.5 job queue: workers, slots, watchdog and delivery are complete and
 // tested; the UI that enqueues into it waits on the design hand-off.
 #[allow(dead_code)]

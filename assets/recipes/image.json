@@ -43,7 +43,7 @@
     "id": "image.to.webp",
     "title": "WebP",
     "icon": "image",
-    "group": "quick",
+    "group": "more",
     "category": "image",
     "accepts": ["image"],
     "input_exts": ["jpg", "jpeg", "png", "bmp", "tiff", "gif", "avif"],
@@ -64,7 +64,7 @@
     "id": "image.to.avif",
     "title": "AVIF",
     "icon": "image",
-    "group": "quick",
+    "group": "more",
     "category": "image",
     "accepts": ["image"],
     "input_exts": ["jpg", "jpeg", "png", "webp", "bmp", "tiff", "gif"],
@@ -142,7 +142,7 @@
     "id": "image.resize",
     "title": "Resize",
     "icon": "resize",
-    "group": "quick",
+    "group": "more",
     "category": "image",
     "accepts": ["image"],
     "input_exts": ["jpg", "jpeg", "png", "webp", "bmp", "tiff", "avif"],
@@ -235,5 +235,224 @@
     "progress": "none",
     "provenance": "own recipe",
     "justification": "capability-matrix.md Image: ffmpeg hflip/vflip filters."
+  },
+  {
+    "id": "image.to.ico",
+    "title": "ICO",
+    "icon": "image",
+    "group": "more",
+    "category": "image",
+    "accepts": ["image"],
+    "input_exts": ["jpg", "jpeg", "png", "webp", "bmp", "tiff", "gif", "avif"],
+    "output_ext": "ico",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": [] }],
+    "options": [],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-i", "{in}", "-vf", "scale=w=min(256\\,iw):h=min(256\\,ih):force_original_aspect_ratio=decrease", "{out}"] }]
+    ],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "capability-matrix.md Image x ICO: the ico muxer takes one still, but ICO stores at most 256 px per side, so the frame is capped to fit before the mux (verified against the installed FFmpeg 9.0.2)."
+  },
+  {
+    "id": "image.gif.to.mp4",
+    "title": "MP4",
+    "icon": "video",
+    "group": "more",
+    "category": "image",
+    "accepts": ["image"],
+    "input_exts": ["gif"],
+    "output_ext": "mp4",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": ["libx264"] }],
+    "options": [],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-i", "{in}", "-c:v", "libx264", "-pix_fmt", "yuv420p", "-movflags", "+faststart", "{out}"] }]
+    ],
+    "estimate": "under a second",
+    "progress": "ffmpeg_progress",
+    "provenance": "own recipe",
+    "justification": "capability-matrix.md GIF: an animated GIF is a video ffmpeg can decode, so H.264 in an MP4 container is the probed path (options.rs offers this tile for GIF sources only)."
+  },
+  {
+    "id": "image.compress",
+    "title": "Compress",
+    "icon": "compress",
+    "group": "quick",
+    "category": "image",
+    "accepts": ["image"],
+    "input_exts": ["jpg", "jpeg", "png", "webp", "bmp", "tiff", "gif", "avif"],
+    "output_ext": "{ext}",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": [] }],
+    "options": [
+      { "name": "quality", "type": "slider", "label": "Quality", "min": 2, "max": 31, "default": 8 }
+    ],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-i", "{in}", "-q:v", "{quality}", "{out}"] }]
+    ],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "§3.4 compress: re-encode at a lower quality keeps the input's own container ({ext}), exactly as the shipped ImageOptimize::Compress path does; -q:v is accepted by every probed image encoder."
+  },
+  {
+    "id": "image.fit",
+    "title": "Fit to 1080p",
+    "icon": "fit",
+    "group": "more",
+    "category": "image",
+    "accepts": ["image"],
+    "input_exts": ["jpg", "jpeg", "png", "webp", "bmp", "tiff", "gif", "avif"],
+    "output_ext": "{ext}",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": [] }],
+    "options": [],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-i", "{in}", "-vf", "scale=w=min(1080\\,iw):h=min(1080\\,ih):force_original_aspect_ratio=decrease", "{out}"] }]
+    ],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "§3.4 optimize: fit inside a 1080 px box without ever upscaling, which is the shipped ImageOptimize::Fit(1080) long-edge cap expressed as an ffmpeg scale."
+  },
+  {
+    "id": "image.thumbnail",
+    "title": "Thumbnail (256 px)",
+    "icon": "thumbnail",
+    "group": "more",
+    "category": "image",
+    "accepts": ["image"],
+    "input_exts": ["jpg", "jpeg", "png", "webp", "bmp", "tiff", "gif", "avif"],
+    "output_ext": "{ext}",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": [] }],
+    "options": [],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-i", "{in}", "-vf", "scale=w=min(256\\,iw):h=min(256\\,ih):force_original_aspect_ratio=decrease", "{out}"] }]
+    ],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "§3.4 optimize: the shipped ImageOptimize::Thumbnail(256) cap, never upscaling, expressed as an ffmpeg scale."
+  },
+  {
+    "id": "image.strip",
+    "title": "Remove metadata",
+    "icon": "eye_off",
+    "group": "more",
+    "category": "image",
+    "accepts": ["image"],
+    "input_exts": ["jpg", "jpeg", "png", "webp", "bmp", "tiff", "gif", "avif"],
+    "output_ext": "{ext}",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": [] }],
+    "options": [],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-i", "{in}", "-map_metadata", "-1", "{out}"] }]
+    ],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "gap.md §3: -map_metadata -1 is ffmpeg's documented way to drop EXIF/XMP/IPTC while the pixels are copied."
+  },
+  {
+    "id": "image.webready",
+    "title": "Web-ready WebP",
+    "icon": "web",
+    "group": "more",
+    "category": "image",
+    "accepts": ["image"],
+    "input_exts": ["jpg", "jpeg", "png", "webp", "bmp", "tiff", "gif", "avif"],
+    "output_ext": "webp",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": ["libwebp"] }],
+    "options": [
+      { "name": "quality", "type": "slider", "label": "Quality", "min": 1, "max": 100, "default": 80 }
+    ],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-i", "{in}", "-vf", "scale=w=min(1920\\,iw):h=min(1920\\,ih):force_original_aspect_ratio=decrease", "-c:v", "libwebp", "-q:v", "{quality}", "-compression_level", "6", "{out}"] }]
+    ],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "§3.4 optimize: the shipped ImageOptimize::WebReady contract — long edge capped at 1920, then libwebp at the requested quality."
+  },
+  {
+    "id": "image.bw",
+    "title": "Black & white",
+    "icon": "contrast",
+    "group": "more",
+    "category": "image",
+    "accepts": ["image"],
+    "input_exts": ["jpg", "jpeg", "png", "webp", "bmp", "tiff", "gif", "avif"],
+    "output_ext": "{ext}",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": [] }],
+    "options": [],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-i", "{in}", "-vf", "format=gray,lutyuv=y=if(gt(val\\,128)\\,255\\,0)", "{out}"] }]
+    ],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "§3.4 edit: luma then a 128 threshold is the same rule as the shipped ImageEdit::BlackWhite (>= 128 -> white); commas are escaped because argv carries no shell."
+  },
+  {
+    "id": "image.crop",
+    "title": "Crop to square",
+    "icon": "crop",
+    "group": "quick",
+    "category": "image",
+    "accepts": ["image"],
+    "input_exts": ["jpg", "jpeg", "png", "webp", "bmp", "tiff", "gif", "avif"],
+    "output_ext": "{ext}",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": [] }],
+    "options": [],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-i", "{in}", "-vf", "crop=min(iw\\,ih):min(iw\\,ih)", "{out}"] }]
+    ],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "§3.4 edit: crop to min(iw,ih) centred is the shipped ImageEdit::CropSquare (x = (w - size) / 2)."
+  },
+  {
+    "id": "image.to.pdf",
+    "title": "PDF",
+    "icon": "pdf",
+    "group": "more",
+    "category": "image",
+    "accepts": ["image"],
+    "input_exts": ["png", "jpg", "jpeg", "webp", "bmp", "tiff", "tif", "gif", "avif", "ico"],
+    "output_ext": "pdf",
+    "engine": [{ "id": "native", "score": 100, "requires": [] }],
+    "steps": [[{ "engine": "native", "native": "images-to-pdf" }]],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "router.rs routes ImageToPdf to the Native engine's images-to-pdf job; the native step runs multi::merge_images, which is the same never-overwriting path the old ImageToPdf action used."
+  },
+  {
+    "id": "image.resize.percent",
+    "title": "Resize 75%",
+    "icon": "resize",
+    "group": "quick",
+    "category": "image",
+    "accepts": ["image"],
+    "input_exts": ["png", "jpg", "jpeg", "webp", "bmp", "tiff", "tif", "gif", "avif"],
+    "output_ext": "{ext}",
+    "engine": [{ "id": "ffmpeg", "score": 100, "requires": [] }],
+    "options": [
+      {
+        "name": "percent",
+        "type": "stepper",
+        "label": "Percent",
+        "min": 1,
+        "max": 100,
+        "default": 75
+      }
+    ],
+    "steps": [
+      [{ "engine": "ffmpeg", "argv": ["-y", "-i", "{in}", "-vf", "scale=iw*{percent}/100:-2", "{out}"] }]
+    ],
+    "estimate": "under a second",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "§6 Image-More: Resize to 75%; the stepper keeps the width a whole percent of the source (scale=iw*p/100:-2 keeps the aspect ratio and an even height, verified 640x480 -> 480x360 at 75%)."
   }
 ]

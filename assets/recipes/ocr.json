@@ -3,7 +3,7 @@
     "id": "ocr.image.to.txt",
     "title": "Text",
     "icon": "text",
-    "group": "quick",
+    "group": "more",
     "category": "ocr",
     "accepts": ["image"],
     "input_exts": ["png", "jpg", "jpeg", "webp", "bmp", "tiff"],
@@ -33,7 +33,7 @@
     "id": "ocr.image.to.searchable-pdf",
     "title": "Searchable PDF",
     "icon": "pdf",
-    "group": "quick",
+    "group": "more",
     "category": "ocr",
     "accepts": ["image"],
     "input_exts": ["png", "jpg", "jpeg", "webp", "bmp", "tiff"],
@@ -148,5 +148,73 @@
     "progress": "none",
     "provenance": "own recipe",
     "justification": "§3.4: tesseract's ALTO XML renderer."
+  },
+  {
+    "id": "ocr.image.to.md",
+    "title": "Markdown",
+    "icon": "text",
+    "group": "more",
+    "category": "ocr",
+    "accepts": ["image"],
+    "input_exts": ["png", "jpg", "jpeg", "webp", "bmp", "tiff"],
+    "output_ext": "md",
+    "engine": [
+      { "id": "tesseract", "score": 100, "requires": ["any-language"] },
+      { "id": "pandoc", "score": 90, "requires": [] }
+    ],
+    "options": [
+      { "name": "languages", "type": "language_multi", "label": "Languages", "default": [], "join": "+" },
+      {
+        "name": "psm",
+        "type": "segmented",
+        "label": "Layout",
+        "values": ["auto", "block", "sparse"],
+        "labels": ["Auto", "Block", "Sparse"],
+        "default": "auto",
+        "map": { "auto": "3", "block": "6", "sparse": "11" }
+      }
+    ],
+    "steps": [
+      [{ "engine": "tesseract", "argv": ["{in}", "{tmp_dir}/out", "-l", "{languages}", "--psm", "{psm}", "hocr"] }],
+      [{ "engine": "pandoc", "argv": ["{tmp_dir}/out.hocr", "-f", "html", "-t", "markdown", "-o", "{out}"] }]
+    ],
+    "estimate": "1-3 s per page",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "hOCR is XHTML with word boxes, so pandoc's html reader turns tesseract's own layout into markdown; both engines are listed because both are steps, so §3.1 hides the recipe until each is installed."
+  },
+  {
+    "id": "ocr.image.to.docx",
+    "title": "DOCX",
+    "icon": "document",
+    "group": "more",
+    "category": "ocr",
+    "accepts": ["image"],
+    "input_exts": ["png", "jpg", "jpeg", "webp", "bmp", "tiff"],
+    "output_ext": "docx",
+    "engine": [
+      { "id": "tesseract", "score": 100, "requires": ["any-language"] },
+      { "id": "pandoc", "score": 90, "requires": [] }
+    ],
+    "options": [
+      { "name": "languages", "type": "language_multi", "label": "Languages", "default": [], "join": "+" },
+      {
+        "name": "psm",
+        "type": "segmented",
+        "label": "Layout",
+        "values": ["auto", "block", "sparse"],
+        "labels": ["Auto", "Block", "Sparse"],
+        "default": "auto",
+        "map": { "auto": "3", "block": "6", "sparse": "11" }
+      }
+    ],
+    "steps": [
+      [{ "engine": "tesseract", "argv": ["{in}", "{tmp_dir}/out", "-l", "{languages}", "--psm", "{psm}", "hocr"] }],
+      [{ "engine": "pandoc", "argv": ["{tmp_dir}/out.hocr", "-f", "html", "-t", "docx", "-o", "{out}"] }]
+    ],
+    "estimate": "1-3 s per page",
+    "progress": "none",
+    "provenance": "own recipe",
+    "justification": "The same hOCR hand-off as Markdown, with pandoc's docx writer; §3.1 keeps it hidden until tesseract and pandoc are both installed."
   }
 ]
