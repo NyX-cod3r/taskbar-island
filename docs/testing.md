@@ -15,11 +15,12 @@ opaque card fill — evidence from 2026-12-02:
 
 | Gate | Command | Result (2026-12-02) |
 | --- | --- | --- |
-| Unit/integration tests | `cargo test` | **369 passed, 0 failed, 2 ignored** |
+| Unit/integration tests | `cargo test` | **370 passed, 0 failed, 2 ignored** |
 | Clippy | `cargo clippy --all-targets -- -D warnings` | Clean, no diagnostics |
 | Format | `cargo fmt --all` (then `--check`) | Clean, no diffs |
 | Release build | `tools\build.ps1 -Mode Installer` | Green, manifest gate passed (`exactly one <assembly> root including <msix>`), `dist\TaskbarIsland-Setup.exe` for 0.13.0 |
 | Installer gate | `powershell -File tools\tests\install-smoke.ps1` | **8 checked, 0 failed** (stop → install → exe/version → byte-match against `target\release` → launch → pill/tray windows → single-instance) |
+| Live Convert end to end | `powershell -File tools\tests\convert-e2e.ps1` | **7 checked, 0 failed** — shelf card → Convert button → quick grid → More → Back → `image.to.png` → `photo.png` on disk (96×64, 7074 bytes); evidence in `target\soak\convert\` |
 | Recipe schema | `build.rs` → `check_recipes()` before windres | every `assets/recipes/*.json` validated at build time; a malformed recipe fails `cargo build` |
 | Ignored tests | `convert::jobs::live_external_engines_convert_real_files` (needs live engines), `engines::probe::tests::probe_timing_reports_warm_and_cold_loads` (perf evidence: `cargo test probe_timing -- --ignored --nocapture`) | run by hand |
 
@@ -46,6 +47,55 @@ opaque card fill — evidence from 2026-12-02:
 | Probe budget (§3.7) | `engines::probe::tests::probe_timing_reports_warm_and_cold_loads` | warm **8.4 ms**; cold **4.10 s** — deviation, see below |
 | Opaque card: no text readable through an open card | `theme::tests::card_fill_never_lets_the_desktop_through` | pass — `Theme::fly_fill()` is `a = 1.0` in both taskbar tones (`design::FLY_FILL_A`, was 0.95); why DWM's acrylic backdrop was rejected: `tools/spike-acrylic/RESULTS.md` |
 | Build-time schema | `build.rs` (runs on every build) | pass |
+
+### Live Convert end to end (v0.13)
+
+`powershell -File tools\tests\convert-e2e.ps1` drives the **installed** release
+the way a person would — none of this is reachable from `cargo test`, which
+never opens a pill, a card window or a hit map. It seeds
+`%LOCALAPPDATA%\TaskbarIsland\shelf.json` with one convertible image, launches
+the installed exe with `TBI_LOG=1`, walks the pin to Shelf off the app's own
+`activity.show:` lines, then clicks through shelf → Convert → quick grid →
+More → Back → the `image.to.png` tile, and fails unless `photo.png` appears
+beside the input. Run of 2026-12-02: **7 checked, 0 failed**, evidence in
+`target\soak\convert\`.
+
+| Check | Result |
+| --- | --- |
+| safe-mode balloon cleared | pass — the two one-shot tray balloons land over the Convert button and are cleared before any card opens |
+| pin shelf | pass — reached `Some(Shelf)` |
+| flyout span | pass — measured 610 px, want 610 (±6) at 125 % DPI |
+| centred over pill | pass — flyout 1329 vs pill 1329 |
+| convert button reachable | pass — window at the click point is ours |
+| convert view opened | pass — tile 0 changed by **302** after the click |
+| output written | pass — `photo.png` 7074 bytes, decodes 96×64 `Format24bppRgb` |
+
+`convert.log` carries the live trail the queue used to omit entirely
+(`run_pipeline` is `#[cfg(test)]`, so the shipping path was silent):
+`convert.start: image.to.png (1 input)` then
+`convert.done: image.to.png -> photo.png`.
+
+Two assertions in the script exist because the obvious one was **vacuous**, and
+both are worth keeping:
+
+- **"A card is open" must be read from the window *region*, not the window
+  rect.** `[TbiE2e]::At()` returned our own HWND even with the card closed,
+  because the host's window rect still spans the flyout area while its region
+  is empty — so `WindowFromPoint` keeps returning us for a point outside every
+  region. The region's span (488 DIP wide only when the halo, and therefore the
+  card, is there) is the truth, and `Test-CardOpen` asserts it.
+- **"Which card is open" cannot be answered by the region — both cards have the
+  same shell.** A missed Convert click leaves the *shelf* card up, the region
+  check passes, and the next click would land on the `photo.jpg` **file tile**
+  and open an image viewer instead of converting. The script therefore snapshots
+  five pixels inside tile 0 before the click and requires them to change by
+  ≥40 afterwards: the shelf card holds the colour-bar photo there, the convert
+  view holds a flat recipe tile. Measured delta 302.
+
+Because a tray notice taking foreground closes the card (spec 1), every later
+tile click first runs `Repair-Card <view>`, which reopens the card *and* proves
+it is showing the requested view — reopening alone always comes back on the
+shelf, which would otherwise send step 5's click into the file tile.
 
 ### Not tested this pass (v0.13)
 

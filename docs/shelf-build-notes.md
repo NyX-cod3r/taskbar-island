@@ -269,6 +269,22 @@ sample of both versions is 0 ms / 10 s.
   (§3.8) — but the card's tile grid only ever offers `Recipe` / `More` /
   `Back`, so none of it is reachable from the UI. This is the largest spec
   gap in the release and needs its own slice.
+- **More-page overflow fixed by pagination, not scrolling.** A full More list
+  (81 recipes) overflows the 10-slot grid on the first page alone. Scrolling
+  would have meant a scroll surface whose visible slice has to stay in sync
+  with `choose_tile`'s absolute-index lookup — two sources of truth for "which
+  tile is under the pointer". Instead `ConvertSession::more_page` counts pages,
+  `choose_tile` advances on More and retreats on Back with saturating add/sub,
+  and `convert_slots` frames every non-zero page with `Back` at the front and
+  `More` at the tail while recipes remain (`stride = CONVERT_MAX_OPTIONS - 2`,
+  8 per page). It reuses the More/Back switch that was already built and
+  tested, so no new state had to be kept honest; guarded by
+  `window::tests::every_more_recipe_is_reachable_across_the_pages`, which
+  walks every page until More disappears.
+- **Action-era router retained for the golden tests.** The pre-recipe action
+  path is still in the tree behind `#[cfg(test)]` because the golden corpus
+  rows run through it; the live path is `queue::Queue` only. Candidate for
+  removal next cycle once the golden rows are re-expressed as recipes.
 - **Ctrl+drag filename preview is gone with the Action tiles.** The old tile
   set showed the output name under Ctrl; the recipe tile grid does not
   reproduce it.
@@ -280,7 +296,7 @@ sample of both versions is 0 ms / 10 s.
 
 ## 8. Gates and the remaining work (v0.13)
 
-- `cargo test` **369 passed / 0 failed / 2 ignored**; `clippy --all-targets
+- `cargo test` **370 passed / 0 failed / 2 ignored**; `clippy --all-targets
   -- -D warnings` **0**; `cargo fmt --check` **0** (2026-12-02, after the
   Convert UI slice and the opaque fill).
 - `tools\build.ps1 -Mode Installer` green (manifest gate),
@@ -288,9 +304,16 @@ sample of both versions is 0 ms / 10 s.
   `tools\tests\ui-smoke.ps1` re-captured 13 card shots into
   `target\soak\ui\` — the shelf card over live terminal text measures
   `sd = 0.00` inside the card in both tones (see §7, opaque fill).
+- **The live Convert end-to-end passes**: `tools\tests\convert-e2e.ps1`
+  **7/7 PASS** on the installed release — shelf card → Convert button → quick
+  grid → More → Back → `image.to.png` → `photo.png` on disk (96×64, 7074
+  bytes), with `convert.start` / `convert.done` in `convert.log` and five
+  screenshots in `target\soak\convert\`. Two of its assertions exist because
+  the naive one passed with the card *closed* (window rect vs window region)
+  and another could not tell the shelf card from the convert card (same shell,
+  different tile 0) — recorded in `docs/testing.md`.
 - **The wiring is done.** The card's tiles come from `recipe::Registry`
   (`visible`/`quick`/`more`), execution goes through `queue::Queue` built by
   `window.rs::ensure_queue()`, and cancel runs through `cancel_batch()`. What
-  remains for the release is verification, not code: the live Convert
-  end-to-end (seed `shelf.json` → card → tile → output) and the DPI/theme
-  matrix called out in `docs/testing.md`.
+  remains for the release is the DPI/theme matrix called out in
+  `docs/testing.md`, then `docs/release-process.md`.
