@@ -132,6 +132,43 @@ public class TbiProbe {
         var t = new StringBuilder(512); GetWindowTextW(h, t, 512);
         return c + " | " + t;
     }
+    [StructLayout(LayoutKind.Sequential)]
+    public struct PT { public int X, Y; }
+    [DllImport("user32.dll")]
+    public static extern IntPtr WindowFromPoint(PT p);
+    [DllImport("user32.dll")]
+    public static extern IntPtr GetAncestor(IntPtr h, uint flags);
+    [DllImport("user32.dll")] public static extern IntPtr GetTopWindow(IntPtr h);
+    [DllImport("user32.dll")] public static extern IntPtr GetWindow(IntPtr h, uint cmd);
+    public static string Cls(IntPtr h) {
+        var c = new StringBuilder(256); GetClassNameW(h, c, 256); return c.ToString();
+    }
+    // What a click at (x, y) would actually land on: the hit window and its
+    // GA_ROOT - the two facts behind a card that will not open.
+    public static string Hit(int x, int y) {
+        PT pt; pt.X = x; pt.Y = y;
+        IntPtr w = WindowFromPoint(pt);
+        if (w == IntPtr.Zero) { return "hit=NULL"; }
+        IntPtr root = GetAncestor(w, 2);
+        return "hit=0x" + w.ToInt64().ToString("X") + " cls=" + Cls(w)
+             + " root=0x" + root.ToInt64().ToString("X") + " cls=" + Cls(root);
+    }
+    // Top of the z-order covering (x, y), top first - what is painting over us.
+    public static string ZTop(int x, int y, int n) {
+        var sb = new StringBuilder();
+        IntPtr w = GetTopWindow(IntPtr.Zero);
+        int i = 0, guard = 0;
+        while (w != IntPtr.Zero && i < n && guard++ < 500) {
+            RECT r;
+            if (GetWindowRect(w, out r) && x >= r.Left && x < r.Right && y >= r.Top && y < r.Bottom) {
+                if (sb.Length > 0) { sb.Append(" > "); }
+                sb.Append("0x").Append(w.ToInt64().ToString("X")).Append(" cls=").Append(Cls(w));
+                i++;
+            }
+            w = GetWindow(w, 2);
+        }
+        return sb.ToString();
+    }
 }
 '@
 
@@ -271,7 +308,7 @@ function Get-UnionBox {
 function Test-OneCycle {
     Close-Card
     $closed = Get-UnionBox
-    if (-not $closed) { return $false }
+    if (-not $closed) { Note 'cycle: union box EMPTY'; return $false }
     $cw = $closed.Right - $closed.Left
     $ch = $closed.Bottom - $closed.Top
     [TbiUi]::Click([int](($closed.Left + $closed.Right) / 2), [int](($closed.Top + $closed.Bottom) / 2))
@@ -284,16 +321,45 @@ function Test-OneCycle {
             break
         }
     }
-    if (-not $opened) { return $false }
+    if (-not $opened) { Note 'cycle: card did NOT open'; return $false }
     [TbiUi]::Escape($script:h)
-    for ($w = $w; $w -lt 55; $w++) {
+    for (; $w -lt 55; $w++) {
         Start-Sleep -Milliseconds 100
         $b = Get-UnionBox
         if ($b -and (($b.Bottom - $b.Top) -lt ($ch + 40)) -and (($b.Right - $b.Left) -lt ($cw + 40))) {
             return $true
         }
     }
+    Note 'cycle: card did NOT close'
     return $false
+}
+# Why a cycle failed: the pill's own state, what a click there would land on,
+# what is painting over it, and the pixel actually on screen - the four facts
+# behind a 0/2 card score under a TTB material.
+function Get-CycleDiag {
+    $rects = [TbiUi]::ScreenRects($script:pill, $script:h)
+    if ($rects.Count -eq 0) { return 'union region EMPTY (pill has no region to click)' }
+    $b = [TbiUi]::BBox($rects)
+    $cx = [int](($b.Left + $b.Right) / 2)
+    $cy = [int](($b.Top + $b.Bottom) / 2)
+    $par = [TbiProbe]::GetParent($script:pill)
+    $parS = 'none'
+    if ($par -ne [IntPtr]::Zero) { $parS = '0x' + $par.ToInt64().ToString('X') }
+    $px = 'read failed'
+    try {
+        $bmp = New-Object System.Drawing.Bitmap(1, 1)
+        $g = [System.Drawing.Graphics]::FromImage($bmp)
+        $g.CopyFromScreen($cx, $cy, 0, 0, (New-Object System.Drawing.Size(1, 1)))
+        $c = $bmp.GetPixel(0, 0)
+        $px = "R=$($c.R) G=$($c.G) B=$($c.B)"
+        $g.Dispose(); $bmp.Dispose()
+    } catch { }
+    $lines = @()
+    $lines += "pill=0x$($script:pill.ToInt64().ToString('X')) vis=$([TbiProbe]::IsWindowVisible($script:pill)) parent=$parS union=($($b.Left),$($b.Top))-($($b.Right),$($b.Bottom)) centre=($cx,$cy)"
+    $lines += "hit: $([TbiProbe]::Hit($cx, $cy))"
+    $lines += "z: $([TbiProbe]::ZTop($cx, $cy, 3))"
+    $lines += "centre pixel: $px"
+    return ($lines -join "`n         ")
 }
 function Test-OpenClose([string]$label, [int]$n) {
     $ok = 0
@@ -426,13 +492,47 @@ try {
     Write-Host 'phase 1: edge flips + open/close + pause/resume'
     $flips = 0
 
+    # `--simulate-edge` swaps the island's *view* of the edge without moving
+    # the real bar, but a WS_CHILD pill stays parented to that real bottom
+    # bar: anchor::pill_child computes top = window.top - taskbar.top =
+    # 0 - 1140 = -1140, a child entirely outside its parent - clipped away,
+    # invisible, no hit-test (the 0/20 top-edge cycles in every embedded run;
+    # anchor.rs is byte-identical to 0.12.0, so this is a harness limit, not
+    # a regression). A real top bar moves the parent with it, which a harness
+    # cannot do, so the synthetic-edge cycles run as a separate pill:
+    # WM_APP_PILL_MODE (WM_APP+57, wparam = TaskbarMode::code(), Separate =
+    # 2); apply_taskbar_mode persists the choice and finally restores the
+    # backup. Phase 3 re-embeds for the Explorer-restart test.
+    $trayP1 = [TbiUi]::FindByClass('Shell_TrayWnd')
+    $pillIsChild = ($script:pill -ne [IntPtr]::Zero -and $trayP1 -ne [IntPtr]::Zero -and
+        [TbiProbe]::GetParent($script:pill) -eq $trayP1)
+    if ($pillIsChild) {
+        $since = (Get-Log).Count
+        [void][TbiProbe]::PostMessage($script:h, 0x8039, [IntPtr]2, [IntPtr]::Zero)
+        $script:settingsChanged = $true   # apply_taskbar_mode saves the choice
+        if (Wait-Log 'pill\.mode: separate' $since 4000) {
+            if (-not (Refresh-Island)) { throw 'island windows lost after switching to a separate pill' }
+            Note 'embedded pill + --simulate-edge would clip the child outside the real bar; phase 1 runs as a separate pill'
+        } else {
+            Note 'WM_APP_PILL_MODE did not report pill.mode: separate; top-edge cycles will be skipped'
+        }
+        $trayP1 = [TbiUi]::FindByClass('Shell_TrayWnd')
+        $pillIsChild = ($script:pill -ne [IntPtr]::Zero -and $trayP1 -ne [IntPtr]::Zero -and
+            [TbiProbe]::GetParent($script:pill) -eq $trayP1)
+    }
+
     # Baseline (real bottom edge, no flip needed): 20x open/close.
     Test-OpenClose 'bottom edge (real bar)' $Cycles | Out-Null
 
     if (Invoke-Edge 'top') { $flips++ }
     $topFlip = (Get-Log) -match 'anchor\.edge: flipped to Top'
     Report 'flip bottom -> top commits through the 150 ms debounce' ($topFlip.Count -ge 1)
-    Test-OpenClose 'top edge' $Cycles | Out-Null
+    if ($pillIsChild) {
+        Report 'top edge open/close x20' $null `
+            'skipped: pill is a WS_CHILD and --simulate-edge keeps the real bar on the bottom, so the synthetic top edge clips it (phase 1 note)'
+    } else {
+        Test-OpenClose 'top edge' $Cycles | Out-Null
+    }
 
     # Side edge: pause + one notice card.
     $before = (Get-Log).Count
@@ -560,7 +660,7 @@ try {
         # the only way out of a refused embed.
         Note "attempt $a did not embed ($lastDetail); re-applying Taskbar mode"
         $since2 = (Get-Log).Count
-        [TbiProbe]::PostMessage($script:h, 0x8039, [IntPtr]1, [IntPtr]::Zero)
+        [void][TbiProbe]::PostMessage($script:h, 0x8039, [IntPtr]1, [IntPtr]::Zero)
         Wait-Log 'pill\.mode|pill\.embed' $since2 6000 | Out-Null
         Start-Sleep -Milliseconds 600
         $state = Get-EmbedState
@@ -579,28 +679,115 @@ try {
 
     if ($embedded) {
         $islandPid = (Get-Process -Name taskbar-island | Select-Object -First 1).Id
+
+        # Explorer shows the new taskbar ~1.3 s before it broadcasts
+        # TaskbarCreated, and the island embeds the instant the broadcast
+        # arrives (probed: the pump answered a ping in 2 ms during that gap
+        # and all three handler lines landed in the same millisecond). Timing
+        # from the visible bar therefore scores Explorer's delay against us -
+        # 1225/1267/1293 ms across three runs - so this hidden window
+        # receives the same broadcast and starts the budget clock when it
+        # lands. Delivery of the registered id over HWND_BROADCAST is proven
+        # by target\probe-broadcast.ps1.
+        if (-not ('TbiTaskbarWatch' -as [type])) {
+            Add-Type -AssemblyName System.Windows.Forms, System.Drawing
+            Add-Type -ReferencedAssemblies @('System.Windows.Forms', 'System.Drawing') -TypeDefinition @'
+using System;
+using System.Runtime.InteropServices;
+using System.Windows.Forms;
+using System.Drawing;
+// Hidden top-level receiver for the shell's TaskbarCreated broadcast, so the
+// re-attach budget starts when the broadcast ARRIVES rather than when the
+// taskbar window appears (Explorer broadcasts ~1.3 s later).
+public class TbiTaskbarWatch : Form {
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern uint RegisterWindowMessageW(string name);
+    public static uint Register(string name) { return RegisterWindowMessageW(name); }
+    public uint Msg;
+    public int Hits;
+    public TbiTaskbarWatch() {
+        FormBorderStyle = FormBorderStyle.None;
+        ShowInTaskbar = false;
+        Opacity = 0;
+        StartPosition = FormStartPosition.Manual;
+        Location = new Point(-32000, -32000);
+        Size = new Size(1, 1);
+    }
+    protected override bool ShowWithoutActivation { get { return true; } }
+    protected override void WndProc(ref Message m) {
+        if (Msg != 0 && (uint)m.Msg == Msg) { Hits++; }
+        base.WndProc(ref m);
+    }
+}
+'@
+        }
+        $watch = New-Object TbiTaskbarWatch
+        $watch.Msg = [TbiTaskbarWatch]::Register('TaskbarCreated')
+        $watch.Show()
+        [System.Windows.Forms.Application]::DoEvents()
+        $bcastBase = $watch.Hits
+
         Stop-Process -Name explorer -Force -ErrorAction SilentlyContinue
         $tDown = Get-Date
         $trayUp = [IntPtr]::Zero
         while ((Get-Date) -lt $tDown.AddSeconds(30)) {
+            [System.Windows.Forms.Application]::DoEvents()
             $trayUp = [TbiUi]::FindByClass('Shell_TrayWnd')
             if ($trayUp -ne [IntPtr]::Zero) { break }
             Start-Sleep -Milliseconds 50
         }
         $tTray = Get-Date
+        $tBroadcast = $null
+        $tAttach = $null
+        $bcastMs = -1
+        $ownMs = -1
         $reattached = $false
         $reattachMs = -1
         while ((Get-Date) -lt $tTray.AddSeconds(5)) {
+            # DoEvents runs before the attach check every iteration, so a
+            # broadcast landing in the same pass is always stamped first.
+            [System.Windows.Forms.Application]::DoEvents()
+            if ($null -eq $tBroadcast -and $watch.Hits -gt $bcastBase) { $tBroadcast = Get-Date }
             $child = [TbiUi]::FindPill('TaskbarIsland')
             if ($child -ne [IntPtr]::Zero -and [TbiProbe]::GetParent($child) -eq $trayUp) {
                 $reattached = $true
-                $reattachMs = [int]((Get-Date) - $tTray).TotalMilliseconds
+                $tAttach = Get-Date
+                $reattachMs = [int](($tAttach - $tTray).TotalMilliseconds)
                 break
             }
             Start-Sleep -Milliseconds 50
         }
-        Report 'TaskbarCreated re-attach < 1 s' ($reattached -and $reattachMs -lt 1000) `
-            "pill child under the new taskbar after $reattachMs ms"
+        # The pill can attach BEFORE Explorer broadcasts (it re-anchors on the
+        # bar's own SHOW event - run 5 attached at 811 ms, broadcast ~1.3 s),
+        # so the receiver must outlive the attach or the budget is
+        # unmeasurable: pump it until the broadcast lands or 5 s pass.
+        $bcastDeadline = (Get-Date).AddSeconds(5)
+        while ($null -eq $tBroadcast -and (Get-Date) -lt $bcastDeadline) {
+            [System.Windows.Forms.Application]::DoEvents()
+            if ($watch.Hits -gt $bcastBase) { $tBroadcast = Get-Date }
+            Start-Sleep -Milliseconds 50
+        }
+        $watch.Close()
+        $watch.Dispose()
+        if ($null -ne $tBroadcast) {
+            $bcastMs = [int](($tBroadcast - $tTray).TotalMilliseconds)
+            if ($null -ne $tAttach) { $ownMs = [int](($tAttach - $tBroadcast).TotalMilliseconds) }
+        }
+        if ($null -eq $tBroadcast) {
+            Report 'TaskbarCreated re-attach < 1 s' $false `
+                "receiver saw no broadcast in 5 s; pill attached $reattachMs ms after the visible bar"
+        } elseif ($null -eq $tAttach) {
+            Report 'TaskbarCreated re-attach < 1 s' $false `
+                "broadcast +$bcastMs ms after the visible bar; pill never re-attached in 5 s"
+        } elseif ($ownMs -lt 0) {
+            # Attached before the broadcast: the island re-anchored on the
+            # bar's own SHOW event, which is inside the budget by definition.
+            Report 'TaskbarCreated re-attach < 1 s' $true `
+                "pill attached $(-$ownMs) ms BEFORE the broadcast ($reattachMs ms after the visible bar)"
+        } else {
+            Report 'TaskbarCreated re-attach < 1 s' ($ownMs -ge 0 -and $ownMs -lt 1000) `
+                "$ownMs ms broadcast->attach (Explorer showed the bar $bcastMs ms before broadcasting)"
+        }
         $alive = (Get-Process -Name taskbar-island -ErrorAction SilentlyContinue) -ne $null
         $samePid = $false
         try { $samePid = (Get-Process -Name taskbar-island -ErrorAction Stop).Id -eq $islandPid } catch { }
@@ -746,11 +933,16 @@ try {
                 $wantChild = ($combo.mode -eq 'embedded')
                 Report "$($combo.material)/$($combo.mode): pill mode as configured" ($isChild -eq $wantChild) `
                     "child=$isChild want=$wantChild"
+                if ($isChild -ne $wantChild) {
+                    Note "tray: $([TbiProbe]::TrayDiag())"
+                    Note (Get-CycleDiag)
+                }
 
                 # Exercise the card twice - this is the crash matrix path.
                 $ok = 0
                 for ($i = 0; $i -lt 2; $i++) { if (Test-OneCycle) { $ok++ } }
                 Report "$($combo.material)/$($combo.mode): card open/close" ($ok -eq 2) "$ok/2"
+                if ($ok -lt 2) { Note (Get-CycleDiag) }
 
                 # Dark shot of the pill strip; light shot on the auto combos.
                 $strip = [TbiUi]::ScreenRects($script:pill, $script:h)

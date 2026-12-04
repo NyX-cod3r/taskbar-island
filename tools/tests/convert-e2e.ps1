@@ -33,12 +33,22 @@
 
 .EXAMPLE
   powershell -File tools\tests\convert-e2e.ps1
+
+.EXAMPLE
+  powershell -File tools\tests\convert-e2e.ps1 -Light -Out target\soak\convert-light
+  Same flow in the light theme (the Convert grid is new and had only been seen
+  dark); the owner's theme is restored in the finally block either way.
 #>
 [CmdletBinding()]
 param(
     [int]$OpenWaitMs = 900,
     [int]$JobWaitMs = 60000,
-    [string]$Out = ''
+    [string]$Out = '',
+    # Run the whole flow in the light theme instead of dark, and put the
+    # owner's theme back afterwards. The Convert grid is new in v0.13 and had
+    # only ever been seen dark, so the light pass is how that surface gets
+    # covered; the default run is unchanged.
+    [switch]$Light
 )
 
 $ErrorActionPreference = 'Stop'
@@ -278,6 +288,21 @@ public class TbiE2e {
     public static void Escape(IntPtr hwnd) {
         PostMessage(hwnd, 0x100 /* WM_KEYDOWN */, (IntPtr)0x1B /* VK_ESCAPE */, IntPtr.Zero);
     }
+
+    // The island is a WS_CHILD of Shell_TrayWnd and therefore never receives
+    // an HWND_BROADCAST; post the theme change to it directly. The handler is
+    // `WM_SETTINGCHANGE | WM_THEMECHANGED` -> refresh_theme().
+    public static void ThemeChanged(IntPtr hwnd) {
+        PostMessage(hwnd, 0x31A /* WM_THEMECHANGED */, IntPtr.Zero, IntPtr.Zero);
+    }
+
+    public static void BroadcastSettingChange() {
+        IntPtr r;
+        SendMessageTimeout((IntPtr)0xffff, 0x1A, IntPtr.Zero, "ImmersiveColorSet", 0x0002, 3000, out r);
+        SendMessageTimeout((IntPtr)0xffff, 0x1A, IntPtr.Zero, "WindowsThemeElement", 0x0002, 3000, out r);
+    }
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)]
+    static extern IntPtr SendMessageTimeout(IntPtr h, uint msg, IntPtr w, string l, uint flags, uint timeout, out IntPtr result);
 }
 '@
 }
@@ -321,6 +346,12 @@ if ($hadShelf) {
     $shelfBackup = Join-Path $Out 'shelf.json.bak'
     Copy-Item -Path $shelfPath -Destination $shelfBackup -Force
 }
+
+# Theme is machine state; whatever -Light does, the owner's value comes back.
+$personalize = 'HKCU:\Software\Microsoft\Windows\CurrentVersion\Themes\Personalize'
+$wasSystem = (Get-ItemProperty -Path $personalize -Name SystemUsesLightTheme -ErrorAction SilentlyContinue).SystemUsesLightTheme
+$wasApps = (Get-ItemProperty -Path $personalize -Name AppsUseLightTheme -ErrorAction SilentlyContinue).AppsUseLightTheme
+if ($Light) { Write-Host "theme at start: SystemUsesLightTheme=$wasSystem AppsUseLightTheme=$wasApps (light pass)" }
 # A plain JSON array of paths; ShelfStore::load keeps only what still exists.
 '["' + ($source -replace '\\', '\\\\') + '"]' | Set-Content -Path $shelfPath -Encoding ascii
 Remove-Item -Path $output -Force -ErrorAction SilentlyContinue
@@ -342,6 +373,17 @@ if ($h -eq [IntPtr]::Zero) { throw 'pill window did not come up after launch' }
 if ($script:pill -eq [IntPtr]::Zero) { $script:pill = $h }
 Write-Host ("installed copy: {0}" -f $exe)
 Write-Host ("island windows: host {0}, pill {1}" -f $h, $script:pill)
+
+# Flip to light before anything is opened, and give refresh_theme() time to
+# land, so every card in this run is drawn light rather than mid-swap.
+if ($Light) {
+    Set-ItemProperty -Path $personalize -Name SystemUsesLightTheme -Value 1
+    Set-ItemProperty -Path $personalize -Name AppsUseLightTheme -Value 1
+    [TbiE2e]::BroadcastSettingChange()
+    [TbiE2e]::ThemeChanged($h)
+    Start-Sleep -Milliseconds 1500
+    Write-Host 'switched to light'
+}
 
 # ---- pin state, read back from the app's own log --------------------------
 function Get-PinLines {
@@ -739,6 +781,15 @@ finally {
 
     Get-PinLines | Out-File -FilePath (Join-Path $Out 'pins.log') -Encoding utf8
     Remove-Item -Path $logPath -Force -ErrorAction SilentlyContinue
+
+    # Put the owner's theme back before the restart, so the island comes up in
+    # it rather than inheriting the light pass.
+    if ($Light) {
+        if ($null -ne $wasSystem) { Set-ItemProperty -Path $personalize -Name SystemUsesLightTheme -Value $wasSystem }
+        if ($null -ne $wasApps) { Set-ItemProperty -Path $personalize -Name AppsUseLightTheme -Value $wasApps }
+        [TbiE2e]::BroadcastSettingChange()
+        Write-Host ("theme restored: SystemUsesLightTheme={0} AppsUseLightTheme={1}" -f $wasSystem, $wasApps)
+    }
 
     $running = Get-Process -Name taskbar-island -ErrorAction SilentlyContinue
     foreach ($p in $running) { Stop-Process -Id $p.Id -Force -ErrorAction SilentlyContinue }
