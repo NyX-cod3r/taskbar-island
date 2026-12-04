@@ -4,6 +4,79 @@ All notable changes to TaskbarIsland are recorded here. The format follows
 Keep a Changelog; versions follow the owner's x.y.z scheme (the app stays on
 0.x until the owner approves 1.0.0).
 
+## 0.13.0 (2026-12-03)
+
+### Changed
+
+- **The Convert card is rebuilt around a recipe model (shelf research
+  §3.1-§3.2).** The option-tab strip is gone: every tile now comes from a
+  compiled-in recipe — a **Quick row** of at most nine tiles plus `More`
+  (`registry.quick`), and a paginated **More list** framed by `Back`/`More`
+  (`registry.more`, stride 8, `ConvertSession.more_page`), so all 81 remaining
+  recipes are reachable with no scrolling and no tabs. The shell keeps the
+  shared card grid and the fixed sizes in `design.rs`; tiles are data — an
+  `icon` glyph or, when the title fits, the title itself, with the `label`
+  column as tooltip and accessibility name.
+- **The card fill is fully opaque in both taskbar tones** (`design::FLY_FILL_A`
+  = 1.0, was 0.95): nothing on the desktop is readable through an open card.
+  DWM's `DWMWA_SYSTEMBACKDROP_TYPE` acrylic was measured and rejected rather
+  than used — `tools/spike-acrylic/RESULTS.md`.
+- **Convert jobs are argv-only and supervised (§3.5).** One heavy job or up to
+  three light ones run under `CREATE_NO_WINDOW` + `BELOW_NORMAL_PRIORITY_CLASS`
+  + a Job Object that kills the whole tree on exit; progress arrives on
+  `-progress pipe:1 -nostats` and the UI draws at most 4 updates/s; cancel
+  kills the process tree and removes the temp file; output lands as
+  `name.tmp-<random>.ext` → `name (1).ext` and never overwrites; a 120 s
+  watchdog fails a stalled job; the last 20 finished rows stay on screen.
+- **Passwords never touch argv or the log (§3.8).** The PDF password option is
+  passed through an environment variable or a temp file only; the Show-command
+  copies the argv with passwords masked.
+
+### Added
+
+- **114 recipes across 8 category files** (`assets/recipes/*.json`, 93,606
+  bytes against the 300 KB budget): audio 4, document 20, image 22, ocr 7,
+  pdf 16, presentation 5, spreadsheet 8, video 22 — 33 quick / 81 more, 69
+  non-default option overrides covered by tests. The JSON is parsed by the
+  dependency-free `src/json.rs` and registered through `recipe::SOURCES`; the
+  schema is validated twice, in `build.rs` before windres (a malformed recipe
+  fails the build) and by `recipe_schema::validate` at runtime.
+- **Engine requirements gate visibility, not availability (§3.1).** A recipe
+  shows only when *every* step's engine has a candidate passing
+  `requirements_met` (probed once at startup and again only when an engine's
+  size/mtime changes — no polling; warm probe 8.4 ms); a recipe whose engine
+  is missing is hidden entirely, never shown-and-dead. `pdf.searchable` is the
+  one spec recipe that cannot be one (its per-page loop lives in `poppler.rs`)
+  and is documented as dropped.
+- **Content detection (§3.2).** Magic bytes → ffprobe → extension, in that
+  order; a same-kind batch becomes one batch of options, a mixed drop becomes
+  side-by-side groups; folder drops expand recursively, sorted, capped at 500
+  files with reparse points skipped.
+- **Nine option types** (`choice`, `segmented`, `slider`, `stepper`, `toggle`,
+  `size_target`, `time_range`, `text`, `language_multi`, `password`) with
+  `show_if` / `enable_if` in the data (a failed condition hides the row, it
+  never dims it) and presets that apply over current values.
+- **Native steps and folder delivery.** `Step.native` names a built-in op
+  dispatched by `convert::native::run()` (`csv→json` for `sheet.to.json`),
+  `Step.tool` swaps in a sibling binary, and `Step.folder` lets `pdf.split`,
+  `pdf.extract.images` and `present.to.png` deliver folders; `min_inputs`
+  (e.g. `zip.create` needs 2) is schema-validated.
+- **Live Convert end-to-end tests.** `tools\tests\convert-e2e.ps1` drives the
+  installed release shelf → Convert → quick grid → More → Back → `image.to.png`
+  and fails unless `photo.png` appears, on both dark and light themes
+  (`-Light`), with `Repair-Card` proving which view is open from tile pixels.
+
+### Fixed
+
+- **A recipe spanning engines showed and then died.** `Recipe::visible`
+  required only the first step's engine, so the OCR→Pandoc chain appeared with
+  Pandoc missing and failed on run; visibility now requires a passing candidate
+  for every step (`recipe::tests::recipes_hide_when_the_engine_is_missing`
+  covers the chain cases).
+- **More-page overflow.** More than ten `more` recipes pushed tiles past the
+  option strip; the More list now paginates (`every_more_recipe_is_reachable_
+  across_the_pages` walks all 81).
+
 ## 0.12.0 (2026-11-28)
 
 ### Changed

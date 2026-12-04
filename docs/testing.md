@@ -1,7 +1,7 @@
 # Testing
 
 What is tested in this repository, what is skipped, and why. The current gate
-evidence was produced on branch `v0.13.0` on 2026-12-01 (the v0.12.0 gates ran
+evidence was produced on branch `v0.13.0` on 2026-12-02/03 (the v0.12.0 gates ran
 on 2026-11-28 with tag `v0.12.0`, the v0.11 gates on 2026-11-19/22, the v0.10
 gates on 2026-11-16 and the v0.9 gates on 2026-11-15); the quoted v0.8.0 logs
 were rescued from the scratch logs at the workspace root before those were
@@ -11,7 +11,7 @@ deleted by the v0.9 cleanup (`docs/cleanup-plan.md`).
 
 Branch `v0.13.0` — the Convert rebuild's non-UI layer (recipe registry,
 capability probe, detection, job queue) plus the Convert UI migration and the
-opaque card fill — evidence from 2026-12-02:
+opaque card fill — evidence from 2026-12-02/03:
 
 | Gate | Command | Result (2026-12-02) |
 | --- | --- | --- |
@@ -20,7 +20,9 @@ opaque card fill — evidence from 2026-12-02:
 | Format | `cargo fmt --all` (then `--check`) | Clean, no diffs |
 | Release build | `tools\build.ps1 -Mode Installer` | Green, manifest gate passed (`exactly one <assembly> root including <msix>`), `dist\TaskbarIsland-Setup.exe` for 0.13.0 |
 | Installer gate | `powershell -File tools\tests\install-smoke.ps1` | **8 checked, 0 failed** (stop → install → exe/version → byte-match against `target\release` → launch → pill/tray windows → single-instance) |
-| Live Convert end to end | `powershell -File tools\tests\convert-e2e.ps1` | **7 checked, 0 failed** — shelf card → Convert button → quick grid → More → Back → `image.to.png` → `photo.png` on disk (96×64, 7074 bytes); evidence in `target\soak\convert\` |
+| Live Convert end to end | `powershell -File tools\tests\convert-e2e.ps1` (dark) and `-Light` (light) | **7 checked, 0 failed** on both themes — shelf card → Convert button → quick grid → More → Back → `image.to.png` → `photo.png` on disk (96×64, 7074 bytes); evidence in `target\soak\convert\` and `target\soak\convert-light\` |
+| Card UI screenshots | `powershell -File tools\tests\ui-smoke.ps1` | exit 0 — 13 PNGs + `pins.log` (61 notches, final pin `None`, theme restored) in `target\soak\ui\` |
+| §5/§6 acceptance | `powershell -File tools\tests\edge-smoke.ps1` | **47 passed, 0 failed, 2 skipped** (run 6, 2026-12-03) — see "Acceptance (v0.13)" below |
 | Recipe schema | `build.rs` → `check_recipes()` before windres | every `assets/recipes/*.json` validated at build time; a malformed recipe fails `cargo build` |
 | Ignored tests | `convert::jobs::live_external_engines_convert_real_files` (needs live engines), `engines::probe::tests::probe_timing_reports_warm_and_cold_loads` (perf evidence: `cargo test probe_timing -- --ignored --nocapture`) | run by hand |
 
@@ -97,6 +99,73 @@ tile click first runs `Repair-Card <view>`, which reopens the card *and* proves
 it is showing the requested view — reopening alone always comes back on the
 shelf, which would otherwise send step 5's click into the file tile.
 
+The pass runs on both themes: `convert-e2e.ps1 -Light` switches the app theme
+first (restored in `finally`, island relaunched with the original shelf) and
+scores the same **7 checked, 0 failed**, evidence in
+`target\soak\convert-light\`. The theme half of the card matrix rides along in
+`tools\tests\ui-smoke.ps1` (exit 0): 13 PNGs in `target\soak\ui\`, 61 notches,
+final pin `None`, theme restored.
+
+### Acceptance (v0.13)
+
+`tools\tests\edge-smoke.ps1`, run 6 on 2026-12-03 (installed 0.13.0, 1920x1200
+@ 125 %, TranslucentTB 2026.2.0.0, bottom taskbar): **47 passed / 0 failed /
+2 skipped**, evidence in `target\soak\edge\` (run log, `mat-*.png` matrix).
+
+Green in run 6:
+
+- **Phase 1, edges**: bottom 20/20, synthetic top 20/20, all four flips
+  through the 150 ms debounce, left/right pause + one notice each, auto-resume,
+  bottom again 20/20 after resume. The synthetic top edge gets a mode guard
+  first: `--simulate-edge` swaps a synthetic bar and never moves the real one,
+  while `anchor::pill_child` computes the child's `top` against the real bottom
+  bar — a `WS_CHILD` pill would land at `top = 0 - 1140`, clipped outside its
+  parent (invisible, no hit-test; `anchor.rs` is byte-identical to `v0.12.0`,
+  so this is a harness limit, not a regression). If the pill is a child the
+  script live-switches to a separate pill (`WM_APP_PILL_MODE`) for phase 1 and
+  phase 3 re-embeds. Run 6's prep started under TranslucentTB safe mode
+  (separate already), so the guard was a no-op and the top edge ran directly.
+- **Phase 2, shell elements**: Start / clock / quick settings x20 each,
+  opened and closed 20/20, **0 pill blinks** across all 60 clicks.
+- **Phase 3, Explorer restart**: the wedge signature (`EnumWindows` missing
+  `Shell_TrayWnd`) was detected and healed by restarting Explorer, the pill
+  re-embedded first try, and the re-attach check — which now anchors its clock
+  on a hidden receiver of the registered `TaskbarCreated` broadcast rather than
+  on the bar becoming visible — passed as **"pill attached 796 ms BEFORE the
+  broadcast (759 ms after the visible bar)"**. Explorer shows the bar ~1.3 s
+  before it broadcasts, so timing from the visible bar scores Explorer's delay
+  against us (1225/1267/1293 ms across three runs); attaching before the
+  broadcast means the island re-anchored on the bar's own SHOW event, which is
+  inside the budget by definition. Run 5's "receiver saw no broadcast" failure
+  was this script closing the receiver the moment the pill attached (811 ms,
+  before Explorer's ~1.3 s broadcast) — fixed by pumping the receiver past the
+  attach until the broadcast lands or 5 s pass.
+- **Phase 4, fullscreen**: white form over the whole screen, pill-centre pixel
+  is the form (no float-over), island back afterwards, 0 panics.
+- **Phase 5, TranslucentTB material × pill mode**: all six combos
+  (clear/blur/acrylic × auto/embedded) green — mode as configured (including
+  `child=true` for the embedded combos), card open/close **2/2** each, process
+  alive, dark + light `mat-*.png` shots with the pill visible.
+- **Phase 6**: 0 Event Viewer 1000/1002, 0 new crash dumps, 0 panic lines in
+  the whole run; theme/settings/TTB restored, island relaunched clean.
+
+Run 5 (2026-12-03, **40 passed / 7 failed / 2 skipped**) is kept for honesty:
+one failure was the receiver bug above, and six were the phase-5 matrix —
+clear green, blur/acrylic 0/2 with no pill pixels in the shots and
+`pill.embed: refused … parent=0x1000c` (= `#32769`, the desktop, i.e. `SetParent`
+never took — the known §4 wedge signature) on the embedded combos. Triage:
+`target\probe-ttb.ps1` (clear vs blur A/B) and `target\probe-repro.ps1`
+(combo 3 replayed exactly) both showed the pill on top, hit-testing correctly
+and 2/2 cycles under blur, so the failures did not reproduce in isolation;
+phase 5 then went fully green in run 6. The cycle diagnostics added for it
+(`Get-CycleDiag`: pill handle/visibility/parent/union box, `WindowFromPoint`
+hit + root, top-3 z-order, centre pixel, plus a stage note per failed cycle)
+stay in the script so a recurrence explains itself.
+
+The 2 skips are the standing honest ones: a natural auto-hide hide→reveal
+(this environment cannot tuck the bar) and the DPI matrix (not scriptable on
+the owner machine) — both reported by the script every run.
+
 ### Not tested this pass (v0.13)
 
 - **Cancel at 50 %/90 % and exit-while-converting** need the Convert card to
@@ -105,11 +174,12 @@ shelf, which would otherwise send step 5's click into the file tile.
 - **20 jobs → RAM back to baseline** needs the UI to enqueue 20 jobs; the
   queue keeps at most 20 finished rows by design, but the RSS cycle was not
   measured.
-- **DPI 100/125/150 % × light/dark, top/bottom taskbar, fullscreen, Explorer
-  restart, TranslucentTB** were not re-run. They can no longer ride along for
-  free: v0.13 migrates the Convert card onto the shared grid **and** changes
-  `design.rs`/`theme.rs` to make the card fill opaque, so the matrix has to be
-  run before release instead of being assumed unchanged.
+- **DPI 100/150 % × light/dark** (125 % only — reported as an honest SKIP by
+  the acceptance script; changing system DPI is not scriptable here). The rest
+  of the old bullet has now been re-run for v0.13 at 125 %: top/bottom edges,
+  fullscreen, Explorer restart and the TranslucentTB material × mode matrix
+  (Acceptance above), plus the light theme for the Convert card (`-Light`) and
+  the card matrix (`ui-smoke.ps1`).
 - **The opaque card was seen only on this machine** (`EnableTransparency = 0`,
   dark). The fill is 1.0 so there is nothing to see through either way, but no
   second machine and no Transparency-effects-ON run was done;

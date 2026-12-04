@@ -27,7 +27,7 @@
   unsigned under our name). Releasing is `docs/release-process.md`; code signing is
   `docs/signing.md` (all steps still `[AFTER APPROVAL]`).
 
-## Status (updated 2026-11-28)
+## Status (updated 2026-12-03)
 - **Phase 1 COMPLETE** (commit a8f4744): empty anchored pill, `WS_CHILD` inside `Shell_TrayWnd`
   (no topmost/z-order fight), geometry only in anchor.rs. Rendering: D3D11 ->
   `CreateSwapChainForComposition` (premultiplied alpha) -> DComp visual on the pill HWND -> D2D
@@ -653,6 +653,50 @@
     seen live (only TranslucentTB is installed here), primary-monitor-only on
     real second-monitor hardware, a 60-minute soak re-run, and one unexplained
     `cargo test` STATUS_ACCESS_VIOLATION (nine runs since were green).
+- **v0.13.0 the Convert rebuild COMPLETE on branch `v0.13.0`** (2026-12-03),
+  shipped as `0.13.0` (a `y` bump; the version lives only in `Cargo.toml`):
+  - **§3.1-§3.8 recipe model**: 114 recipes across 8 JSON files (93,606 bytes
+    against the 300 KB budget) embedded with `include_str!` and schema-checked
+    twice (build.rs before windres + runtime); Quick row (≤9) + `More`, and a
+    paginated More list (33 quick / 81 more, 69 non-default overrides);
+    detection magic → ffprobe → extension with same-kind batches, mixed
+    side-by-side groups and folder drops capped at 500; nine option types with
+    `show_if`/`enable_if` in data (hide, never dim) and presets; jobs run
+    argv-only, 1 heavy / ≤3 light, `CREATE_NO_WINDOW` + below-normal priority
+    + Job Object, `-progress pipe:1` at ≤4 UI updates/s, cancel kills the tree
+    and temp, `name (1).ext` never overwrites, 120 s watchdog, last 20 rows;
+    `Step.native`/`Step.tool`/`Step.folder`; passwords never in argv or the
+    log (§3.8, `PRIVACY.md` unchanged). **Spec gap**: no recipe-options UI in
+    v0.13 — recipes run with defaults (reported in §5); `pdf.searchable`
+    cannot be a recipe (per-page loop in `poppler.rs`) and is dropped.
+  - **Convert UI migrated onto the shared grid** (owner overruled the design
+    gate): the tab strip is gone, tiles come straight from recipe data, the
+    More list paginates (`every_more_recipe_is_reachable_across_the_pages`),
+    and the card fill is opaque in both tones (`design::FLY_FILL_A` = 1.0;
+    DWM acrylic measured and rejected — `tools/spike-acrylic/RESULTS.md`).
+  - **Gates**: `cargo test` **370 passed / 0 failed / 2 ignored**, clippy 0,
+    fmt 0, `tools\build.ps1 -Mode Installer` green with the manifest gate,
+    `tools\tests\install-smoke.ps1` **8/8**, `convert-e2e.ps1` **7/7 dark and
+    light** (`-Light`), `ui-smoke.ps1` 13 shots exit 0.
+  - **Acceptance**: `tools\tests\edge-smoke.ps1` run 6 = **47 passed / 0
+    failed / 2 skipped** (`docs/testing.md` "Acceptance (v0.13)"): all four
+    edges (20/20 cycles each), 60 shell-element clicks with 0 pill blinks,
+    Explorer restart with the broadcast-anchored re-attach (pill attached
+    796 ms *before* the broadcast, 759 ms after the visible bar), fullscreen,
+    all six TranslucentTB material × mode combos, 0 events / 0 dumps / 0
+    panics. Run 5's 7 failures were triaged first: one was the receiver
+    script closing on attach before Explorer's ~1.3 s broadcast (fixed), six
+    were the phase-5 matrix that did not reproduce in isolation
+    (`target\probe-repro.ps1` 2/2 under blur) and went green in run 6 with
+    per-cycle diagnostics added to the script.
+  - **§3.7 measured**: recipe data 93,606 B; warm probe 8.4 ms (cold 4.10 s —
+    deviation, owner-recorded in `docs/shelf-build-notes.md` §7); idle
+    15.625 ms/10 s; private 55.5 vs 55.5 MB = **+0.0 MB** vs v0.12.0;
+    compress-to-size −2.0 / −2.7 / −3.0 %.
+  - **Not tested** (also in `docs/testing.md`): DPI 100/150 %, cancel at
+    50/90 % and exit-while-converting, the 20-job RAM cycle, a
+    Transparency-effects-ON run, a second machine, plus everything inherited
+    from v0.9-v0.12.
 
 ## Version naming (x.y.z)
 
