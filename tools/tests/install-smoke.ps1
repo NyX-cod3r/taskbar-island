@@ -15,9 +15,14 @@
     stopped     no taskbar-island process is left running
     install     Setup exits 0 and the installed exe matches target\release
     version     the installed exe carries a FileVersion
+    engines     the ticked engines are on disk - they are downloaded by
+                Setup (installer\engines.iss), never packed in it, so this
+                check needs network access and re-fetches them every run
     launch      the installed copy starts and owns the pill window
     windows     class `TaskbarIsland` (visible) and `TaskbarIslandTray`
     single      a second launch is a no-op: still exactly one process
+    logs        Setup's own log records every engine fetched, verified
+                against its pinned SHA-256 and extracted
 
   Never run this while you care about the current island: it kills it.
 #>
@@ -34,6 +39,7 @@ $ErrorActionPreference = 'Stop'
 $repoRoot = Split-Path -Parent (Split-Path -Parent $PSScriptRoot)
 if (-not $SetupPath) { $SetupPath = Join-Path $repoRoot 'dist\TaskbarIsland-Setup.exe' }
 $installedExe = Join-Path $env:LOCALAPPDATA 'Programs\TaskbarIsland\taskbar-island.exe'
+$installDir = Join-Path $env:LOCALAPPDATA 'Programs\TaskbarIsland'
 $releaseExe = Join-Path $repoRoot 'target\release\taskbar-island.exe'
 
 $results = New-Object System.Collections.Generic.List[object]
@@ -96,11 +102,50 @@ if (-not $gone) {
 # ---- 2. install the build in dist\ ----------------------------------------
 $setupLog = Join-Path $env:TEMP 'tbi-install-smoke.log'
 if (Test-Path $setupLog) { Remove-Item $setupLog -Force }
+# The engines are fetched by Setup, so wipe the installed copies first: a
+# machine that already has them would skip every download and the log check
+# below would prove nothing. ~198 MB is re-fetched on purpose.
+$enginesRoot = Join-Path $installDir 'engines'
+if (Test-Path -LiteralPath $enginesRoot) {
+    Remove-Item -LiteralPath $enginesRoot -Recurse -Force -ErrorAction SilentlyContinue
+}
+# /COMPONENTS= keeps the engine fetch on the tested path: Setup downloads,
+# verifies and extracts every ticked engine before copying files
+# (installer\engines.iss), so this step needs network access.
 $proc = Start-Process -FilePath $SetupPath `
-    -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', "/LOG=$setupLog" `
+    -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/COMPONENTS=core,ffmpeg,pandoc,tesseract', "/LOG=$setupLog" `
     -Wait -PassThru -WindowStyle Hidden
 Check 'install' ($proc.ExitCode -eq 0) "setup exit $($proc.ExitCode); log $setupLog"
 Check 'exe' (Test-Path -LiteralPath $installedExe) $installedExe
+
+# The engines are downloaded by Setup, never packed in it: this is the check
+# that would fail if the fetch, the SHA-256 gate or the tar extraction broke.
+$missingEngines = @(
+    "$enginesRoot\ffmpeg\bin\ffmpeg.exe",
+    "$enginesRoot\pandoc\pandoc.exe",
+    "$enginesRoot\tesseract\tesseract.exe",
+    "$enginesRoot\tesseract\tessdata\eng.traineddata"
+) | Where-Object { -not (Test-Path -LiteralPath $_ -PathType Leaf) }
+Check 'engines' ($missingEngines.Count -eq 0) $(if ($missingEngines) { $missingEngines -join '; ' } else { "$enginesRoot (ffmpeg + pandoc + tesseract + eng.traineddata)" })
+
+# Setup's own log must show every engine fetched, hash-verified and extracted.
+$expectedLogLines = @(
+    'engines: ffmpeg archive verified',
+    'engines: pandoc archive verified',
+    'engines: tesseract archive verified',
+    'engines: ffmpeg extracted',
+    'engines: pandoc extracted',
+    'engines: tesseract extracted'
+)
+$missingLogLines = @()
+if (Test-Path -LiteralPath $setupLog) {
+    $missingLogLines = @($expectedLogLines | Where-Object {
+        -not (Select-String -LiteralPath $setupLog -Pattern ([regex]::Escape($_)) -Quiet -ErrorAction SilentlyContinue)
+    })
+} else {
+    $missingLogLines = @($expectedLogLines)
+}
+Check 'logs' ($missingLogLines.Count -eq 0) $(if ($missingLogLines) { 'missing: ' + ($missingLogLines -join '; ') } else { $setupLog })
 
 if (Test-Path -LiteralPath $installedExe) {
     $version = (Get-Item -LiteralPath $installedExe).VersionInfo.FileVersion

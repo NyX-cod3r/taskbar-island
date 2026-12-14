@@ -1068,7 +1068,7 @@ mod tests {
     }
 
     /// §4 integration: one real conversion through the whole queue (workspace,
-    /// argv, delivery). Without the engines pack it prints a SKIP line and
+    /// argv, delivery). Without those engines it prints a SKIP line and
     /// passes, exactly like the golden rows.
     #[test]
     fn image_to_png_runs_end_to_end_when_ffmpeg_is_installed() {

@@ -17,15 +17,17 @@ ever touches this repository, this machine or the CI runner's disk**.
 | Artifact | Signed | Reason |
 | --- | --- | --- |
 | `target\…\taskbar-island.exe` (and therefore the copy inside the installer and the self-update payload `taskbar-island-<ver>.exe`) | **Yes** | Our own binary; SmartScreen and the self-update both see it directly. |
-| `dist\TaskbarIsland-Setup.exe` (core installer) | **Yes** | The file a user downloads. |
-| `dist\TaskbarIsland-Converters-Setup.exe` (engines pack) | **No** | Redistributes other people's programs (FFmpeg, Pandoc, Tesseract, …). It is a separate download and is never signed under the TaskbarIsland name. |
+| `dist\TaskbarIsland-Setup.exe` (the installer) | **Yes** | The file a user downloads. |
+| The engine archives on the `engines-v1` release (`ffmpeg.zip`, `pandoc.zip`, `tesseract.zip`) | **No** | They redistribute other people's programs (FFmpeg, Pandoc, Tesseract, …) under their own licences. They are separate release assets that Setup downloads at install time — never packed into, and never signed as, TaskbarIsland. |
 | Anything else in the repository | **No** | Scripts and documents are not binaries. |
 
 Rules that follow from that table:
 
-- **Only our own binaries go into the signed core installer.** The core
-  installer packs `taskbar-island.exe`, `LICENSE` and `NOTICE` and nothing
-  else; third-party engines exist only in the unsigned converters pack.
+- **Only our own binaries go into the signed installer.** It packs
+  `taskbar-island.exe`, `LICENSE`, `NOTICE` and `THIRD_PARTY_LICENSES.md` and
+  nothing else. Since v0.13.2 the engines are not packed anywhere at all:
+  Setup fetches the ticked ones from the `engines-v1` release, so the bytes
+  submitted for signing contain no third-party code.
 - **No secrets in the repository.** The API token lives in GitHub's
   repository *settings* (Secrets and variables → Actions), added by the owner,
   and is read as `${{ secrets.… }}`. This file, `release.yml` and every script
@@ -116,7 +118,7 @@ signing request** and **the GitHub release publish**.
 
 ## Current state (2026-11-13)
 
-- `release.yml` builds the core installer from source on a version tag, runs
+- `release.yml` builds the installer from source on a version tag, runs
   the tests, checks the tag against `Cargo.toml`, hashes the installer and
   uploads installer + SHA-256 + payload + manifest to a **draft** release. It
   contains no signing step and no secret.

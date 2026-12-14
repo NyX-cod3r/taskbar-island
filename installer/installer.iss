@@ -1,11 +1,12 @@
-; TaskbarIsland - core per-user installer (Inno Setup 6.7+).
+; TaskbarIsland - the single per-user installer (Inno Setup 6.7+).
 ; Build with: .\tools\build.ps1 Installer
 ;
-; This script ships ONLY TaskbarIsland's own files: the executable plus the
-; license notices. The third-party conversion engines live in the separate,
-; optional converters pack (installer\converters.iss) and are never packed
-; here, so the artifact that gets code-signed contains nothing but our own
-; binaries (docs/signing.md).
+; Since v0.13.2 there is ONE installer: the app plus optional conversion
+; engines (installer\engines.iss). Nothing third-party is packed into this
+; file - Setup downloads only the engines the user ticks, from the pinned
+; engines release, so the download stays a few MB and the wizard offers the
+; same per-engine choices the old separate pack did. The separate
+; converters pack (installer\converters.iss) is gone with it.
 ;
 ; The product name and version are not written in this file: build.ps1 reads
 ; them from Cargo.toml (the single source of truth) and passes them as
@@ -86,20 +87,24 @@ Name: "desktopicon"; Description: "Create a desktop shortcut"; GroupDescription:
 Name: "full"; Description: "Full installation"
 Name: "custom"; Description: "Custom installation"; Flags: iscustom
 
-; One fixed component: there is nothing to choose in the core installer.
-; The engines are components of the converters pack only.
+; One fixed component: the app itself. The engine components come from
+; installer\engines.iss, which this file includes right below.
 [Components]
 Name: "core"; Description: "{#MyAppName} (required)"; Types: full custom; Flags: fixed
+#include "engines.iss"
 
 [Files]
 ; The AfterInstall hook re-copies the freshly downloaded GitHub payload over
 ; this file once it lands, so the newest build is on disk before [Run starts
 ; the app. With no update pending the hook is a no-op (see update.iss).
 Source: "{#AppExePath}"; DestDir: "{app}"; Flags: ignoreversion; Components: core; AfterInstall: ApplyUpdatePayload
-; GPL-3.0 requires the license text to travel with the binary. The third-party
-; notices travel with the converters pack, which is where the engines are.
+; GPL-3.0 requires the license text to travel with the binary.
 Source: "..\LICENSE"; DestDir: "{app}"; Flags: ignoreversion; Components: core
 Source: "..\NOTICE"; DestDir: "{app}"; Flags: ignoreversion; Components: core
+; Names every engine, its license and where its source is (incl.
+; Ghostscript's AGPL). The engines themselves are downloaded, but this
+; travels with the install either way.
+Source: "..\THIRD_PARTY_LICENSES.md"; DestDir: "{app}"; Flags: ignoreversion; Components: core
 
 [Icons]
 Name: "{autoprograms}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDir: "{app}"; Comment: "Dynamic Island-style companion for the Windows taskbar"
@@ -107,8 +112,8 @@ Name: "{autodesktop}\{#MyAppName}"; Filename: "{app}\{#MyAppExeName}"; WorkingDi
 
 [Registry]
 Root: HKCU; Subkey: "Software\Microsoft\Windows\CurrentVersion\Run"; ValueType: string; ValueName: "TaskbarIsland"; ValueData: """{app}\{#MyAppExeName}"""; Tasks: startup
-; Kept for symmetry with the converters pack: an engine selection recorded by
-; an old install must not outlive the app that reads it.
+; Kept so an engine selection recorded by an install must not outlive the
+; app that reads it (installer\engines.iss writes this key).
 Root: HKCU; Subkey: "Software\TaskbarIsland\Engines"; Flags: uninsdeletekey
 
 [Run]
@@ -118,16 +123,87 @@ Filename: "{app}\{#MyAppExeName}"; Description: "Launch {#MyAppName}"; Flags: no
 Type: filesandordirs; Name: "{app}"
 
 [Messages]
-WelcomeLabel2=This will install [name/ver] for Windows 11.%n%nTaskbarIsland lives beside your system tray as a compact pill - no main window, no services, no network. Conversions use optional local engines; you can add them later with the separate Converters pack from the releases page.
+WelcomeLabel2=This will install [name/ver] for Windows 11.%n%nTaskbarIsland lives beside your system tray as a compact pill - no main window, no services, and the app itself never connects to the network. On the next pages you can pick the optional conversion engines (FFmpeg, Pandoc, Tesseract): Setup downloads only the ones you keep ticked, each under its own license (THIRD_PARTY_LICENSES.md), and the island works fully without them.
 FinishedLabel={#MyAppName} is ready. Look for the island beside your system tray, and right-click its tray icon for startup options and Exit.
 FinishedLabelNoIcons={#MyAppName} is ready. Look for the island beside your system tray.
 
 [Code]
 #include "update.iss"
 
-{ App-level events only: the engine components, their file lists and the
-  "add or remove engines later" flow live in the converters pack
-  (installer\converters.iss + installer\engines.iss). }
+{ App-level events only: the engine components, their downloads and the
+  "add or remove engines later" flow live in installer\engines.iss. }
+
+{ v0.13.2 merged the separate converters pack into this setup, so an
+  upgraded machine can be left with the pack's own Apps & Features entry
+  and its 128.7 MB self-copy - both would point at an installer that no
+  longer exists as a separate product. Remove them; the engines themselves
+  stay (this setup owns the engines folder from now on). }
+{ An install folder can hold more than one uninstaller: which unins00X.exe
+  this setup owns depends on which of the two installers ran first, so compare
+  it against this setup's own uninstaller path instead of guessing a number.
+  Whatever else sits beside it is the old pack's, orphaned once its Apps &
+  Features entry is gone - the entry alone is not enough, because a machine
+  can lose the entry and keep the files. }
+procedure RemoveOrphanedPackUninstaller;
+var
+  FindRec: TFindRec;
+  Found, Ours: String;
+  Orphans: TArrayOfString;
+  I: Integer;
+begin
+  Ours := ExpandConstant('{uninstallexe}');
+  if Ours = '' then
+    Exit;
+  SetArrayLength(Orphans, 0);
+  if FindFirst(ExpandConstant('{app}\unins*.exe'), FindRec) then
+  try
+    repeat
+      Found := ExpandConstant('{app}\') + FindRec.Name;
+      if CompareText(Found, Ours) <> 0 then
+      begin
+        SetArrayLength(Orphans, GetArrayLength(Orphans) + 1);
+        Orphans[GetArrayLength(Orphans) - 1] := Found;
+      end;
+    until not FindNext(FindRec);
+  finally
+    FindClose(FindRec);
+  end;
+  { Deleted after the scan: removing a file mid-enumeration can skip entries. }
+  for I := 0 to GetArrayLength(Orphans) - 1 do
+  begin
+    DeleteFile(ChangeFileExt(Orphans[I], '.dat'));
+    if DeleteFile(Orphans[I]) then
+      Log('setup: removed the obsolete converters pack uninstaller ' + Orphans[I]);
+  end;
+end;
+
+procedure RemoveObsoletePack;
+var
+  PackKey, PackUninstaller, PackLog: String;
+begin
+  PackKey :=
+    'Software\Microsoft\Windows\CurrentVersion\Uninstall\{6E1F0C7B-4A52-4D9E-9C31-8B7A2D5E4F06}_is1';
+  { The pack's own path when it is still recorded - that also covers a pack
+    installed into a different folder, which the scan below cannot see. }
+  PackUninstaller := '';
+  if RegQueryStringValue(HKEY_CURRENT_USER, PackKey, 'UninstallString', PackUninstaller) then
+    PackUninstaller := RemoveQuotes(PackUninstaller);
+  if RegKeyExists(HKEY_CURRENT_USER, PackKey) then
+  begin
+    RegDeleteKeyIncludingSubkeys(HKEY_CURRENT_USER, PackKey);
+    Log('setup: removed the obsolete converters pack entry');
+  end;
+  if (PackUninstaller <> '') and FileExists(PackUninstaller) then
+  begin
+    PackLog := ChangeFileExt(PackUninstaller, '.dat');
+    DeleteFile(PackLog);
+    if DeleteFile(PackUninstaller) then
+      Log('setup: removed the obsolete converters pack uninstaller ' + PackUninstaller);
+  end;
+  RemoveOrphanedPackUninstaller;
+  if DeleteFile(ExpandConstant('{app}\TaskbarIsland-Converters-Setup.exe')) then
+    Log('setup: removed the obsolete converters pack copy');
+end;
 
 procedure InitializeWizard;
 begin
@@ -145,6 +221,13 @@ begin
     if not WizardIsTaskSelected('startup') then
       RegDeleteValue(HKEY_CURRENT_USER,
         'Software\Microsoft\Windows\CurrentVersion\Run', 'TaskbarIsland');
+    { Engine flow (installer\engines.iss): keep the setup copy the tray's
+      "Manage engines..." entry reruns, remember the selection for the next
+      modify run, and drop engines the user unchecked. }
+    KeepSetupCopy;
+    RecordEngines;
+    RemoveDeselectedEngines;
+    RemoveObsoletePack;
   end;
 end;
 

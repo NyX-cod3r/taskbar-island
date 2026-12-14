@@ -22,15 +22,19 @@ Download `TaskbarIsland-Setup.exe` from the
 it. It is a per-user installer (no admin prompt) that installs to
 `%LOCALAPPDATA%\Programs\TaskbarIsland`.
 
-Two separate downloads:
+One download — the engines are fetched by the installer, never packed in it:
 
 | Artifact | Contents | Signed |
 | --- | --- | --- |
-| `TaskbarIsland-Setup.exe` | TaskbarIsland's own executable + license notices. Nothing else. | Yes — this is the artifact code signing applies to |
-| `TaskbarIsland-Converters-Setup.exe` | The optional conversion engines (FFmpeg, Pandoc, Tesseract, …), each under its own license. | No — third-party engines are never signed under our name |
+| `TaskbarIsland-Setup.exe` | TaskbarIsland's own executable + license notices, a few MB. Nothing third-party is packed into it. | Yes — this is the artifact code signing applies to |
 
-The app works fully without the converters pack; it only adds document/image
-conversion. See [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
+On the wizard's components page you pick the optional conversion engines
+(FFmpeg, Pandoc, Tesseract — each under its own license). Setup downloads only
+the ones you keep ticked (40–101 MB each, from the pinned `engines-v1`
+release), verifies every archive against a SHA-256 compiled into the
+installer and extracts it with Windows' own `tar.exe`. The app works fully
+without them; they only add document/image conversion. See
+[THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md).
 
 ### About the SmartScreen warning
 
@@ -48,14 +52,13 @@ Prerequisites on Windows:
 - Rust (`rustup`), host target `x86_64-pc-windows-gnu`
 - A MinGW-w64 toolchain providing `gcc`, `windres` and `dlltool`
   (WinLibs works; `build.ps1` finds it locally or uses whatever is on `PATH`)
-- [Inno Setup 6](https://jrsoftware.org/isinfo.php) for the installers
+- [Inno Setup 6](https://jrsoftware.org/isinfo.php) for the installer
 
 ```powershell
 .\tools\build.ps1 -Mode Debug        # debug build
 .\tools\build.ps1 -Mode Release      # release build + resource/manifest gate
 .\tools\build.ps1 -Mode Test         # unit tests
-.\tools\build.ps1 -Mode Installer    # core installer  -> dist\TaskbarIsland-Setup.exe
-.\tools\build.ps1 -Mode Converters   # engines pack    -> dist\TaskbarIsland-Converters-Setup.exe
+.\tools\build.ps1 -Mode Installer    # the installer   -> dist\TaskbarIsland-Setup.exe
 ```
 
 `-Mode Installer` and `-Mode Release` fail unless the built executable carries
@@ -106,9 +109,11 @@ license any network behaviour.
 
 ### What gets signed
 
-- The **core installer** and the executable inside it — our own binaries only.
-- The optional **converters pack is not signed under our name**: it
-  redistributes other people's programs (see
+- The **installer** and the executable inside it — our own binaries only. No
+  third-party code is packed into it: since v0.13.2 the conversion engines are
+  downloaded by Setup from the `engines-v1` release when you tick them.
+- Those **engine archives are not signed under our name**: they redistribute
+  other people's programs (see
   [THIRD_PARTY_LICENSES.md](THIRD_PARTY_LICENSES.md)).
 
 ### SignPath Foundation

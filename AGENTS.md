@@ -17,17 +17,22 @@
   (`Stop-Process -Name taskbar-island`), install the freshly built `dist\TaskbarIsland-Setup.exe`
   over the real per-user install, launch it and confirm it comes up. Run
   `powershell -File tools\tests\install-smoke.ps1` — it does the whole loop (stop → install →
-  byte-match against `target\release` → launch → pill/tray windows → single-instance) and exits
-  non-zero on any failure. `cargo test` alone is not evidence that a change works: the pill, the
+  **download, SHA-256-verify and extract the engines** → byte-match against `target\release` →
+  launch → pill/tray windows → single-instance) and exits non-zero on any failure. It needs
+  network access: it wipes `{app}\engines` first so the fetch path is exercised on every run.
+  `cargo test` alone is not evidence that a change works: the pill, the
   tray, the clipboard listener and the installer only exist in the installed copy. This replaces
   the running app, so do it as the last step before reporting, not in the middle of a session.
-- **Two installers, one identity.** `tools\build.ps1 -Mode Installer` builds the *core* installer
-  (`dist\TaskbarIsland-Setup.exe`: our exe + LICENSE + NOTICE only — no third-party code), and
-  `-Mode Converters` builds the optional engines pack (`dist\TaskbarIsland-Converters-Setup.exe`,
-  unsigned under our name). Releasing is `docs/release-process.md`; code signing is
+- **One installer, engines fetched at install time (v0.13.2+).** `tools\build.ps1 -Mode Installer`
+  builds `dist\TaskbarIsland-Setup.exe`: our exe + LICENSE + NOTICE + THIRD_PARTY_LICENSES.md only —
+  **no third-party code is ever packed**, so the artifact that gets code-signed stays ours alone
+  (`docs/signing.md`). The conversion engines are wizard components (`installer\engines.iss`): Setup
+  downloads only the ticked ones from the pinned `engines-v1` release, checks each zip against the
+  SHA-256 compiled into the script and unpacks it with Windows' `tar.exe`. The old
+  `-Mode Converters` pack is gone. Releasing is `docs/release-process.md`; code signing is
   `docs/signing.md` (all steps still `[AFTER APPROVAL]`).
 
-## Status (updated 2026-12-14)
+## Status (updated 2026-12-15)
 - **Phase 1 COMPLETE** (commit a8f4744): empty anchored pill, `WS_CHILD` inside `Shell_TrayWnd`
   (no topmost/z-order fight), geometry only in anchor.rs. Rendering: D3D11 ->
   `CreateSwapChainForComposition` (premultiplied alpha) -> DComp visual on the pill HWND -> D2D
@@ -736,6 +741,65 @@
   - **Not tested** (also in `docs/testing.md`): everything inherited from
     v0.9-v0.13 — a real Phone Link call, the DPI matrix, clean-VM install,
     SignPath, Explorer drag-out, human-eye card checks, 60-minute soak re-run.
+- **v0.13.2 one installer, engines fetched at install time COMPLETE on branch
+  `v0.13.2`** (2026-12-15), shipped as `0.13.2` (a `z` bump; the version lives
+  only in `Cargo.toml`):
+  - **The merge (owner: "just merge them into one single installer … fetch the
+    engine details from github so that user wouldnt need to download a huge
+    installer at once like 120 mb").** The separate pack is gone:
+    `installer\converters.iss`, `tools\engine-includes.ps1` and
+    `build.ps1 -Mode Converters` deleted (the pack was **128.70 MB** and had
+    never been published on any release, so the welcome text pointing at it was
+    a dead end). `installer\engines.iss` is now a fragment of the single setup:
+    the same three components with their sizes in the description, but **no
+    payload is packed** — Setup downloads only the ticked archives from the
+    pinned `engines-v1` release, checks the SHA-256 compiled into the script
+    and unpacks with `{sys}\tar.exe` (Win11-only `MinVersion` guarantees it).
+    `dist\TaskbarIsland-Setup.exe` = **3.91 MB**; a Pandoc-only install costs
+    a 40 MB download instead of 128.7 MB.
+  - **`engines-v1`** (release id 482156532, prerelease): `ffmpeg.zip`
+    101.3 MB `25009f2a…`, `pandoc.zip` 40.2 MB `55d49db3…`, `tesseract.zip`
+    57.0 MB `4cb0e6d6…` — zipped from the owner's payload, with
+    `tessdata\eng.traineddata` (3.9 MB, tessdata_fast 4.1.0, Apache-2.0)
+    added because the payload had **no** language data at all: OCR used to
+    report 0 languages, now `tesseract --list-langs` → `eng`. Bumping an
+    engine = re-upload the zip and update its size/hash lines
+    (`docs/engines.md`).
+  - **Unattended/offline**: `/NOENGINES` skips every fetch (mirrors
+    `/NOUPDATE`); a silent run that cannot fetch a ticked engine aborts with a
+    message instead of shipping half-configured, an interactive run asks
+    first. An engine already on disk is not re-downloaded (per-engine marker
+    file), and the archive never survives a failure.
+  - **Selection persistence** is the pack's flow, unchanged: `PreselectEngines`
+    restores `HKCU\Software\TaskbarIsland\Engines` on a modify run (an
+    explicit `/COMPONENTS=` wins), `RecordEngines` writes it back and
+    `RemoveDeselectedEngines` drops the unchecked folders. Found while
+    rewriting: the hook was missing from `InitializeWizard`, so a modify run
+    silently re-selected everything — `tools\tests\modify-flow.ps1` (new, 9
+    checks, restores the engine set afterwards) now covers it.
+  - **Tray**: `manage_engines_command` prefers `TaskbarIsland-Setup.exe` (the
+    copy `KeepSetupCopy` writes beside the app) over a leftover pack copy;
+    `LEGACY_SETUP_COPY_NAME` is gone — it *is* `SETUP_COPY_NAME` now.
+  - **Upgrade cleanup** (`RemoveObsoletePack`): the pack's Apps & Features key
+    `{6E1F0C7B-…}`, the uninstaller its `UninstallString` named, any other
+    `unins*.exe` in `{app}` that is not this setup's `{uninstallexe}` (a
+    machine can lose the entry and keep the files — that is what happened
+    here), and the stale 128.7 MB `TaskbarIsland-Converters-Setup.exe` copy.
+    The engines themselves stay.
+  - **Gates**: `cargo test` **366 passed / 0 failed / 2 ignored**, clippy 0,
+    fmt 0, `-Mode Installer` green (manifest gate, 3.91 MB),
+    `install-smoke.ps1` **10/10** (new `engines` + `logs` checks; it wipes
+    `{app}\engines` first, so it re-fetches ~199 MB and needs network),
+    `modify-flow.ps1` **9/9**, `engine-failure.ps1` **9/9** (a poisoned hash
+    aborts with `The hash of the file is incorrect` and leaves `{app}`
+    byte-identical), `convert-e2e.ps1` **6/6 dark and light**,
+    `ui-smoke.ps1` 13 shots exit 0, `edge-smoke.ps1` **37/0/3** (same
+    standing skips; re-attach 267 ms before the broadcast).
+  - **Not tested** (also in `docs/testing.md`): the *interactive* failure
+    prompt (an engine that cannot be fetched asks "Continue without it?" —
+    only the silent abort path was exercised), a clean-VM install with no
+    pre-existing pack entry, a genuinely offline machine, plus everything
+    inherited from v0.9-v0.13.
 
 ## Version naming (x.y.z)
 

@@ -1,10 +1,7 @@
 [CmdletBinding()]
 param(
-    [ValidateSet('Debug', 'Release', 'Test', 'Installer', 'Converters')]
-    [string]$Mode = 'Debug',
-    # Folder containing ffmpeg\bin, pandoc\ and tesseract\ for the Converters
-    # pack build. Defaults to $env:TBI_ENGINES_DIR, then %LOCALAPPDATA%\Filee\engines.
-    [string]$EnginesDir = ''
+    [ValidateSet('Debug', 'Release', 'Test', 'Installer')]
+    [string]$Mode = 'Debug'
 )
 
 $ErrorActionPreference = 'Stop'
@@ -113,17 +110,10 @@ function Find-ISCC {
     return $isccPath
 }
 
-# The engine payload lives only in the optional converters pack (spec 1:
-# core installer vs. converters pack), never in the signed core installer.
-function Resolve-EnginesDir {
-    $dir = $EnginesDir
-    if (-not $dir) { $dir = $env:TBI_ENGINES_DIR }
-    if (-not $dir) { $dir = Join-Path $env:LOCALAPPDATA 'Filee\engines' }
-    if (-not (Test-Path -LiteralPath $dir -PathType Container)) {
-        throw "Engine payload folder not found: $dir. Pass -EnginesDir <dir> or set TBI_ENGINES_DIR."
-    }
-    return (Resolve-Path -LiteralPath $dir).Path
-}
+# There is a single installer (v0.13.2): it packs only TaskbarIsland's own
+# files and downloads the optional engine payload at install time, so no
+# engine folder is needed to build it and only our own binaries travel in
+# the artifact (docs/signing.md, docs/engines.md).
 
 switch ($Mode) {
     'Debug'   { cargo build --bin taskbar-island }
@@ -134,9 +124,8 @@ switch ($Mode) {
     }
     'Test'    { cargo test --bin taskbar-island }
     'Installer' {
-        # The core installer: only TaskbarIsland's own files (exe + license
-        # notices). No engine payload - that is the converters pack, and only
-        # our own binaries may end up in what gets code-signed (docs/signing.md).
+        # The single installer: TaskbarIsland's own files only - the engines
+        # are fetched at install time (installer\engines.iss), never packed.
         cargo build --release --bin taskbar-island
         if ($LASTEXITCODE -ne 0) { throw "cargo build failed with $LASTEXITCODE" }
         Assert-ExeManifest (Join-Path $repoRoot $ExeRelPath)
@@ -146,18 +135,6 @@ switch ($Mode) {
         if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE" }
         # One installer per version, never cleaned up: drop the older ones so
         # dist\ only ever holds what was just built.
-        & (Join-Path $PSScriptRoot 'clean-dist.ps1') -Version $MyAppVersion
-    }
-    'Converters' {
-        # The optional pack with the third-party engines. Not signed under our
-        # name (docs/signing.md); the core installer builds without it.
-        $engineRoot = Resolve-EnginesDir
-        & (Join-Path $PSScriptRoot 'engine-includes.ps1') -EngineRoot $engineRoot -OutDir (Join-Path $PSScriptRoot 'generated')
-        if ($LASTEXITCODE -ne 0) { throw 'engine-includes.ps1 failed' }
-        $isccPath = Find-ISCC
-        & $isccPath "/DEngineRoot=$engineRoot" "/DMyAppVersion=$MyAppVersion" "/DMyAppName=$MyAppName" `
-            (Join-Path $PSScriptRoot '..\installer\converters.iss')
-        if ($LASTEXITCODE -ne 0) { throw "Inno Setup failed with exit code $LASTEXITCODE" }
         & (Join-Path $PSScriptRoot 'clean-dist.ps1') -Version $MyAppVersion
     }
 }

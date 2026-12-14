@@ -4,6 +4,51 @@ All notable changes to TaskbarIsland are recorded here. The format follows
 Keep a Changelog; versions follow the owner's x.y.z scheme (the app stays on
 0.x until the owner approves 1.0.0).
 
+## 0.13.2 (2026-12-15)
+
+### Changed
+
+- **One installer — the engines are downloaded at install time (owner).** The
+  two-installers split is gone: `TaskbarIsland-Converters-Setup.exe` (128.7 MB)
+  was never published on any release, so the welcome text pointing users at it
+  was a dead end. `TaskbarIsland-Setup.exe` stays **3.9 MB** and now carries the
+  engine choice itself — the same per-engine checkboxes the pack offered
+  (FFmpeg, Pandoc, Tesseract). Setup downloads **only the engines you keep
+  ticked** from the pinned
+  [`engines-v1`](https://github.com/NyX-cod3r/taskbar-island/releases/tag/engines-v1)
+  release (101 MB / 40 MB / 57 MB), verifies each zip against a SHA-256
+  compiled into `installer\engines.iss` and unpacks it with Windows' own
+  `tar.exe`. Nothing third-party is packed into the setup, so the artifact
+  that gets code-signed still contains only our own files (`docs/signing.md`).
+  Honest arithmetic: Pandoc alone costs 40 MB instead of 128.7 MB, while
+  ticking all three costs ~199 MB of download — the old pack instead shipped
+  644 MB of payload inside its installer, and nobody could choose less.
+- **Tesseract now ships with English OCR data.** `tessdata\eng.traineddata`
+  (3.9 MB, `tessdata_fast` 4.1.0, Apache-2.0) is inside `tesseract.zip`, so an
+  install that ticks Tesseract gets working OCR instead of the "0 OCR
+  language(s)" state every previous payload had. `osd.traineddata` is still
+  absent (orientation detection only).
+- **The tray's "Manage engines…" runs the single setup.** It prefers the
+  `TaskbarIsland-Setup.exe` copy the installer keeps beside the app and only
+  falls back to an old pack copy left behind by a 0.9–0.13.1 install, so the
+  modify flow restores exactly the engine selection recorded last time.
+- **Upgrades clean up the old pack.** Setup removes the pack's Apps & Features
+  entry (`{6E1F0C7B-…}`), the uninstaller that entry pointed at and the stale
+  `TaskbarIsland-Converters-Setup.exe` copy beside the app — all three pointed
+  at a product that no longer exists. The engines themselves stay.
+- **Silent installs can stay offline** with `/NOENGINES` (mirrors `/NOUPDATE`).
+  Without it a silent run that cannot fetch a ticked engine **fails loudly**
+  rather than shipping a half-configured app; an interactive run asks whether
+  to continue without that engine.
+
+### Removed
+
+- `installer\converters.iss`, `tools\engine-includes.ps1` and
+  `tools\build.ps1 -Mode Converters` — the pack has no separate build any
+  more. `installer\engines.iss` is now a fragment of the single setup: it
+  holds the components, the download/verify/extract flow and the selection
+  persistence, and no longer takes an engine payload folder at build time.
+
 ## 0.13.1 (2026-12-14)
 
 ### Changed

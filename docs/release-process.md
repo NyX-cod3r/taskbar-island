@@ -32,17 +32,26 @@ Roles: **author** prepares the release, **reviewer** checks it, **approver
 cargo fmt --all
 cargo clippy --all-targets -- -D warnings
 .\tools\build.ps1 -Mode Test
-.\tools\build.ps1 -Mode Installer        # core installer -> dist\TaskbarIsland-Setup.exe
+.\tools\build.ps1 -Mode Installer        # the installer -> dist\TaskbarIsland-Setup.exe
 powershell -File tools\tests\install-smoke.ps1
 ```
 
-`install-smoke.ps1` is the gate: it installs the fresh `dist\TaskbarIsland-Setup.exe`
-over the real per-user install, byte-matches it against `target\release`,
+`install-smoke.ps1` is the gate: it wipes `{app}\engines`, installs the fresh
+`dist\TaskbarIsland-Setup.exe` over the real per-user install with every engine
+component ticked (so the **download → SHA-256 → extract** path runs for real —
+it needs network access), byte-matches the exe against `target\release`,
 launches it and checks the pill/tray windows and single-instance behaviour.
 `cargo test` alone is not evidence that a release works.
 
-Optionally also build the engines pack (`-Mode Converters`) — it is a separate,
-unsigned download and is not part of this gate.
+When the selection or download logic in `installer\engines.iss` changes, also
+run `tools\tests\modify-flow.ps1` (9 checks: the recorded selection is
+restored, a deselected engine is dropped and not fetched) and
+`tools\tests\engine-failure.ps1` (9 checks: a wrong SHA-256 aborts the install
+without touching `{app}`); both put the engine set back afterwards.
+
+There is no second installer any more: since v0.13.2 the engines are wizard
+components of this one setup, fetched from the pinned `engines-v1` release
+(see `docs/engines.md` for how to bump an engine archive).
 
 ## 3. Update the docs and merge
 

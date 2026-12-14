@@ -47,7 +47,8 @@ if (-not (Test-Path -LiteralPath $distDir -PathType Container)) {
 # Only these are build outputs; everything else in dist\ is a manifest or
 # a test artifact and must survive. The payload keeps its version because
 # manifest.txt points at it by exact name. `TaskbarIsland-Converters-Setup.exe`
-# (the optional engines pack) matches none of these patterns and is kept too.
+# (the pack that v0.13.2 merged into the single installer) is a leftover of
+# an older build and is removed with the stale versioned setups.
 $setupName = 'TaskbarIsland-Setup.exe'
 $payloadName = "taskbar-island-$Version.exe"
 $removed = 0
@@ -55,7 +56,8 @@ foreach ($file in Get-ChildItem -LiteralPath $distDir -File) {
     # `TaskbarIsland-Setup*` also catches the legacy versioned names.
     $isSetup = $file.Name -like 'TaskbarIsland-Setup*.exe'
     $isPayload = $file.Name -like 'taskbar-island-*.exe'
-    if (($isSetup -and $file.Name -ne $setupName) -or ($isPayload -and $file.Name -ne $payloadName)) {
+    $isOldPack = $file.Name -eq 'TaskbarIsland-Converters-Setup.exe'
+    if (($isSetup -and $file.Name -ne $setupName) -or ($isPayload -and $file.Name -ne $payloadName) -or $isOldPack) {
         Write-Host "  removing stale $($file.Name)"
         Remove-Item -LiteralPath $file.FullName -Force
         $removed++

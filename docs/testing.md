@@ -1,14 +1,71 @@
 # Testing
 
 What is tested in this repository, what is skipped, and why. The current gate
-evidence was produced on branch `v0.13.1` on 2026-12-14 (the v0.13.0 gates ran
-on 2026-12-02/03, the v0.12.0 gates on 2026-11-28 with tag `v0.12.0`, the v0.11
+evidence was produced on branch `v0.13.2` on 2026-12-15 (the v0.13.1 gates ran
+on 2026-12-14, the v0.13.0 gates on
+2026-12-02/03, the v0.12.0 gates on 2026-11-28 with tag `v0.12.0`, the v0.11
 gates on 2026-11-19/22, the v0.10 gates on 2026-11-16 and the v0.9 gates on
 2026-11-15); the quoted v0.8.0 logs were rescued from the scratch logs at the
 workspace root before those were deleted by the v0.9 cleanup
 (`docs/cleanup-plan.md`).
 
-## Rust gates (current, v0.13.1)
+## Rust gates (current, v0.13.2)
+
+Branch `v0.13.2` — **one installer**: the conversion engines are components of
+`TaskbarIsland-Setup.exe` and Setup downloads only the ticked ones from the
+pinned `engines-v1` release, checks each zip against the SHA-256 compiled into
+`installer\engines.iss` and unpacks it with Windows' `tar.exe`. The separate
+128.7 MB converters pack is gone with `installer\converters.iss` and
+`tools\build.ps1 -Mode Converters`. Evidence from 2026-12-15:
+
+| Gate | Command | Result (2026-12-15) |
+| --- | --- | --- |
+| Unit/integration tests | `cargo test` | **366 passed, 0 failed, 2 ignored** |
+| Clippy | `cargo clippy --all-targets -- -D warnings` | Clean, no diagnostics |
+| Format | `cargo fmt --all` (then `--check`) | Clean, no diffs |
+| Release build | `tools\build.ps1 -Mode Installer` | Green, manifest gate passed (`exactly one <assembly> root including <msix>`), `dist\TaskbarIsland-Setup.exe` = **3.91 MB** for 0.13.2 — the pack it replaces was 128.70 MB |
+| Installer gate | `powershell -File tools\tests\install-smoke.ps1` | **10 checked, 0 failed** — stop → install with `/COMPONENTS=core,ffmpeg,pandoc,tesseract` → **engines** (ffmpeg/pandoc/tesseract + `eng.traineddata` on disk) → **logs** (every archive `verified` against its pinned SHA-256 and `extracted`, plus the pack's Apps & Features entry, uninstallers and self-copy removed) → exe/version → byte-match against `target\release` → launch → pill/tray windows → single-instance. It wipes `{app}\engines` first so the fetch path runs every time: **needs network access**. |
+| Engine selection (modify flow) | `powershell -File tools\tests\modify-flow.ps1` | **9 checked, 0 failed** — a silent run *without* `/COMPONENTS` restores the recorded selection: the deselected engine is neither fetched nor kept, the selected ones are not re-downloaded, the record survives for the next run — then it re-fetches Pandoc (40 MB) and relaunches the island so the machine ends up as it started |
+| Tampered archive | `powershell -File tools\tests\engine-failure.ps1` | **9 checked, 0 failed** — builds a setup with one engine's SHA-256 replaced and runs it against a missing engine: Setup **aborts** (exit ≠ 0) with `engines: pandoc download failed: Verification of the source file failed: The hash of the file is incorrect`, no `engines\pandoc` appears, the other engines and the installed exe stay byte-identical — then the real setup puts Pandoc back |
+| Live Convert end to end | `powershell -File tools\tests\convert-e2e.ps1` (dark) and `-Light` (light) | **6 checked, 0 failed** on both themes — `image.to.png` ran through the engines the installer had just downloaded; evidence in `target\soak\convert\` |
+| Card UI screenshots | `powershell -File tools\tests\ui-smoke.ps1` | exit 0 — 13 PNGs + `pins.log` (61 notches, final pin `None`, theme restored) in `target\soak\ui\` |
+| §5/§6 acceptance | `powershell -File tools\tests\edge-smoke.ps1` | see "Acceptance (v0.13.2)" below |
+| Recipe schema | `build.rs` → `check_recipes()` before windres | every `assets/recipes/*.json` validated at build time; a malformed recipe fails `cargo build` |
+| Ignored tests | `convert::jobs::live_external_engines_convert_real_files` (needs live engines), `engines::probe::tests::probe_timing_reports_warm_and_cold_loads` (perf evidence: `cargo test probe_timing -- --ignored --nocapture`) | run by hand |
+
+The downloaded payload, verified from the installed copies after the gate:
+`tesseract --list-langs` → **1 language: `eng`** (the first shipped payload
+that has ever had OCR data), `ffmpeg -version` → `9.0.2-full_build`,
+`pandoc --version` → `3.12`; 259.7 / 224.5 / 163.6 MB on disk.
+
+A comment-only trap worth remembering: Inno's `{ … }` comments do not nest, so
+writing `{app}` or `{tmp}` *inside* one closes it early and the rest of the
+line becomes code (`'BEGIN' expected`). `tools\check-iss-comments.ps1` lexes
+the `[Code]` section the way ISCC does and fails on any stray `}`.
+
+### Acceptance (v0.13.2)
+
+`tools\tests\edge-smoke.ps1` on 2026-12-15 (installed 0.13.2, 1920x1200 @ 125 %,
+TranslucentTB 2026.2.0.0, bottom taskbar): **37 passed / 0 failed / 3 skipped**,
+log in `target\soak\edge-0.13.2.log`, evidence in `target\soak\edge\`.
+
+The acceptance surface did not change for this release — `anchor.rs` and the
+embed path are untouched, and the only app-code deltas are the tray's
+setup-copy names plus a comment — so the phases are the ones written up under
+"Acceptance (v0.13.1)" below, re-measured here: bottom edge open/close
+**20/20 twice** with the auto-resume check green in between, Start / clock /
+quick settings ×20 each with **0 pill blinks**, Explorer restart re-attach
+**267 ms before the `TaskbarCreated` broadcast** (965 ms after the visible
+bar), fullscreen, all three TranslucentTB materials `child=True` with card
+open/close 2/2 each, and **0** Event Viewer 1000/1002, **0** new crash dumps,
+**0** panic lines — theme and TTB config restored, island relaunched clean.
+
+The 3 skips are the same standing honest ones: synthetic top-edge cycles (a
+`WS_CHILD` pill clips under `--simulate-edge`'s synthetic bar), a natural
+auto-hide hide→reveal (this environment cannot tuck the bar) and the DPI
+matrix (not scriptable on the owner machine).
+
+## Rust gates (v0.13.1)
 
 Branch `v0.13.1` — the owner's patch: the Taskbar mode options are gone (the
 pill is always `WS_CHILD`), the idle call card pins its rows to the ends of the

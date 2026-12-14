@@ -36,13 +36,16 @@ const ID_MANAGE_ENGINES: usize = 3;
 /// command, so it falls through the menu match untouched.
 const ID_PAUSED: usize = 4;
 const TIP: &str = "TaskbarIsland — right-click for options";
-/// The converters pack keeps a copy of itself beside the app so "Manage
-/// engines..." is always one command away (installer\converters.iss).
+/// The installed setup keeps a copy of itself beside the executable so
+/// "Manage engines..." is always one command away (installer\installer.iss,
+/// `KeepSetupCopy`); dev builds simply do not have one. Every install since
+/// v0.13.2 writes it, and it is the same name a pre-0.9 single setup used.
+pub(crate) const SETUP_COPY_NAME: &str = "TaskbarIsland-Setup.exe";
+/// v0.9-v0.13.1 shipped the engines as a separate pack that kept its own
+/// copy beside the app; v0.13.2 merged it back into the single setup. An
+/// upgraded install can still carry the old pack copy, so it stays as a
+/// fallback (and is never deleted from here - the next install removes it).
 pub(crate) const CONVERTERS_COPY_NAME: &str = "TaskbarIsland-Converters-Setup.exe";
-/// v0.8 and earlier shipped the engines inside the single setup, so an
-/// upgraded install may still carry that copy. Prefer the pack, fall back to
-/// it, and never delete it: an existing self-update would break otherwise.
-pub(crate) const LEGACY_SETUP_COPY_NAME: &str = "TaskbarIsland-Setup.exe";
 
 static TRAY_HWND: AtomicIsize = AtomicIsize::new(0);
 static ISLAND_HWND: AtomicIsize = AtomicIsize::new(0);
@@ -284,10 +287,11 @@ fn toggle_startup(hwnd: HWND) {
     }
 }
 
-/// The installed pack copy lives beside the executable; dev builds simply do
-/// not have one.
+/// The installed setup copy lives beside the executable; dev builds simply do
+/// not have one. Our own copy wins over the old pack's: it is always the
+/// version that is actually installed.
 pub(crate) fn manage_engines_command(exe_dir: &Path) -> Option<PathBuf> {
-    for name in [CONVERTERS_COPY_NAME, LEGACY_SETUP_COPY_NAME] {
+    for name in [SETUP_COPY_NAME, CONVERTERS_COPY_NAME] {
         let setup = exe_dir.join(name);
         if setup.is_file() {
             return Some(setup);
@@ -379,15 +383,16 @@ mod tests {
 
         assert_eq!(manage_engines_command(&dir), None);
 
-        // A pre-0.9 install only has the legacy single setup copy.
-        let legacy = dir.join(LEGACY_SETUP_COPY_NAME);
-        std::fs::write(&legacy, b"stub").unwrap();
-        assert_eq!(manage_engines_command(&dir), Some(legacy));
-
-        // With the converters pack present it wins over the legacy copy.
+        // An upgraded 0.9-0.13.1 install may only carry the old pack copy.
         let pack = dir.join(CONVERTERS_COPY_NAME);
         std::fs::write(&pack, b"stub").unwrap();
         assert_eq!(manage_engines_command(&dir), Some(pack));
+
+        // v0.13.2's own copy wins over it: it is the version installed now
+        // (and overwrites the pre-0.9 legacy file of the same name).
+        let setup = dir.join(SETUP_COPY_NAME);
+        std::fs::write(&setup, b"stub").unwrap();
+        assert_eq!(manage_engines_command(&dir), Some(setup));
 
         let _ = std::fs::remove_dir_all(&dir);
     }

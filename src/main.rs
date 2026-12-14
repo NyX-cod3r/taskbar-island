@@ -355,7 +355,7 @@ mod version_tests {
 
     #[test]
     fn installers_take_identity_from_the_build_script() {
-        for iss in ["installer/installer.iss", "installer/converters.iss"] {
+        for iss in ["installer/installer.iss", "installer/engines.iss"] {
             let content = read(&format!("{}/{iss}", root()));
             assert!(
                 content.contains("#ifndef MyAppVersion"),

@@ -5,7 +5,7 @@ TaskbarIsland is free, open-source software (GPL-3.0). It runs entirely on your 
 ## What the app does not do
 
 - No telemetry, no analytics, no crash reporting, no update check, no remote logging.
-- The app itself makes no network connections. File conversion runs offline with local engines. The optional converters pack, if you choose to install it, is a separate download that you start yourself from the GitHub Releases page.
+- The app itself makes no network connections. File conversion runs offline with local engines. The only thing that ever downloads is **Setup**, when you tick an optional engine on its components page: it fetches that engine's archive from the project's GitHub Releases page, checks it against a built-in SHA-256 and unpacks it locally. Pass `/NOENGINES` to keep an install fully offline.
 
 ## What the app reads, and what it keeps
 
