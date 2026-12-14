@@ -27,7 +27,7 @@
   unsigned under our name). Releasing is `docs/release-process.md`; code signing is
   `docs/signing.md` (all steps still `[AFTER APPROVAL]`).
 
-## Status (updated 2026-12-03)
+## Status (updated 2026-12-14)
 - **Phase 1 COMPLETE** (commit a8f4744): empty anchored pill, `WS_CHILD` inside `Shell_TrayWnd`
   (no topmost/z-order fight), geometry only in anchor.rs. Rendering: D3D11 ->
   `CreateSwapChainForComposition` (premultiplied alpha) -> DComp visual on the pill HWND -> D2D
@@ -697,6 +697,45 @@
     50/90 % and exit-while-converting, the 20-job RAM cycle, a
     Transparency-effects-ON run, a second machine, plus everything inherited
     from v0.9-v0.12.
+- **v0.13.1 owner patch COMPLETE on branch `v0.13.1`** (2026-12-14), shipped
+  as `0.13.1` (a `z` bump; the version lives only in `Cargo.toml`):
+  - **Always embedded**: the `Taskbar mode` menu, `TaskbarMode`, the
+    `taskbarMode` key, `WM_APP_PILL_MODE` and **`src/coexist.rs` in full**
+    (ToolHelp scan, WMI watcher, safe-mode balloon) are deleted; `main` drops
+    `CoInitializeSecurity` and Cargo drops the
+    `Win32_System_Diagnostics_ToolHelp` / `Win32_System_Wmi` features. The pill
+    embeds unconditionally; the sticky `EMBED_REFUSED` latch stays as the only
+    separate-pill path (genuine `SetParent` refusal, cleared on
+    `TaskbarCreated`). `anchor.rs` byte-identical to v0.13.0; an old
+    `settings.json` still loads (unknown keys ignored). `docs/compat.md` and
+    `docs/taskbar-modes.md` rewritten.
+  - **Call card layout (owner)**: `design::call_idle_row_tops` pins the idle
+    header flush to the top of the content column and the box flush to the
+    bottom — one 80 DIP gap in the middle instead of bands above and below.
+  - **Icon-only Open button (owner)**: the huge `Open <app>` label is replaced
+    by two glyphs in the same green chip — the handset plus the new
+    `IconId::PhoneLink` mark (phone outline + chain link, Feather `link`
+    scaled 0.45 inside the outline) — and the button shrank to 64 DIP
+    (`CALL_OPEN_W`/`CALL_IDLE_OPEN_W` = pad×2 + icon×2 + gap). Fill/hover/
+    press, `Element::CallOpen` hit rect and the `Open Phone Link` tooltip are
+    unchanged; both the idle box and the `None`/`Ended` box use it.
+  - **Gates**: `cargo test` **366 passed / 0 failed / 2 ignored**, clippy 0,
+    fmt 0, `tools\build.ps1 -Mode Installer` green with the manifest gate,
+    `tools\tests\install-smoke.ps1` **8/8**, `convert-e2e.ps1` **6/6 dark and
+    light** (the safe-mode balloon check is gone with the feature), `ui-smoke.ps1`
+    13 shots exit 0 (both tones show the new icon button).
+  - **Acceptance**: `tools\tests\edge-smoke.ps1` = **37 passed / 0 failed /
+    3 skipped** (`docs/testing.md` "Acceptance (v0.13.1)"): edges 20/20 with
+    the auto-resume check fixed (it asserted the host region, which is
+    `NULLREGION` once the card is closed — it now re-resolves the handles and
+    checks the pill's own region), 60 shell-element clicks with 0 pill blinks,
+    Explorer restart re-attach 259 ms *before* the broadcast, fullscreen, all
+    three TranslucentTB materials `child=True`, 0 events / 0 dumps / 0
+    panics. The 3 skips are the standing honest ones (synthetic top-edge
+    cycles under a `WS_CHILD` pill, natural auto-hide, DPI matrix).
+  - **Not tested** (also in `docs/testing.md`): everything inherited from
+    v0.9-v0.13 — a real Phone Link call, the DPI matrix, clean-VM install,
+    SignPath, Explorer drag-out, human-eye card checks, 60-minute soak re-run.
 
 ## Version naming (x.y.z)
 

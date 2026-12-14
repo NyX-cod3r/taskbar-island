@@ -55,6 +55,15 @@ pub fn spec(icon: IconId) -> IconSpec {
             filled: false,
             stroke: 1.8,
         },
+        // Phone Link mark (v0.13.1 owner): the phone outline with the chain
+        // link drawn inside its screen — the Feather `link` glyph scaled to
+        // 0.45 about the viewBox centre, so both hooks clear the outline's
+        // inner edge by ~0.4 units at stroke 1.6.
+        IconId::PhoneLink => IconSpec {
+            path: "M8.5 1.5h7a2.5 2.5 0 0 1 2.5 2.5v16a2.5 2.5 0 0 1-2.5 2.5h-7a2.5 2.5 0 0 1-2.5-2.5V4a2.5 2.5 0 0 1 2.5-2.5zM11.1 12.45a2.25 2.25 0 0 0 3.393 0.243l1.35-1.35a2.25 2.25 0 0 0-3.1815-3.1815l-0.774 0.7695M12.9 11.55a2.25 2.25 0 0 0-3.393-0.243l-1.35 1.35a2.25 2.25 0 0 0 3.1815 3.1815l0.7695-0.7695",
+            filled: false,
+            stroke: 1.6,
+        },
         IconId::Folder => IconSpec {
             path: "M3.5 7a2 2 0 0 1 2-2H10l2 2.5h6.5a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z",
             filled: false,
@@ -985,6 +994,8 @@ mod tests {
             IconId::Pin,
             IconId::Link,
             IconId::GridAll,
+            IconId::PhoneDevice,
+            IconId::PhoneLink,
         ] {
             let subpaths = parse(spec(icon).path);
             assert!(!subpaths.is_empty(), "no subpaths for {icon:?}");

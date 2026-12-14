@@ -1,8 +1,8 @@
 <#
   v0.12.0 acceptance (design brief section 6): the four taskbar edges,
   side-edge pause with its one notice card, shell-element clicks, an
-  Explorer restart, a fullscreen window, and the TranslucentTB material x
-  pill-mode matrix - all driven against the *installed* copy.
+  Explorer restart, a fullscreen window, and the TranslucentTB material
+  matrix - all driven against the *installed* copy.
 
   What each phase proves, and how:
 
@@ -24,19 +24,19 @@
       `Windows.UI.Core.CoreWindow` panel and returning on Escape. The pill's
       state (visible + non-empty region) is sampled ~14x per cycle: any
       transition is a blink and fails the run.
-    * Explorer restart: run while the pill is a WS_CHILD (Taskbar mode
-      `embedded`, written to settings.json before a restart), then measure
-      Shell_TrayWnd's return to the pill child's reappearance - the section-4
-      budget is < 1 s.
+    * Explorer restart: the pill is a WS_CHILD of Shell_TrayWnd since 0.11
+      and always embeds since 0.13.1, so the phase simply measures
+      Shell_TrayWnd's return against the pill child's reappearance - the
+      section-4 budget is < 1 s.
     * Fullscreen: a topmost borderless window over the whole screen. The
       pixel under the pill must be the form's colour, i.e. the island does
       not float over fullscreen content (the spike never covered this), and
       the process must stay alive.
     * Matrix: TranslucentTB's own config (RoamingState\settings.json) picks
-      clear/blur/acrylic - stop TTB, write, start - and settings.json picks
-      auto/embedded, so material x pill-mode runs 6 combos x dark/light with
-      a pill-strip screenshot each. Afterwards: Event Viewer 1000/1002 for
-      taskbar-island and new CrashDumps files must be zero (section 4).
+      clear/blur/acrylic - stop TTB, write, start - so material runs 3
+      combos x dark/light with a pill-strip screenshot each. Afterwards:
+      Event Viewer 1000/1002 for taskbar-island and new CrashDumps files
+      must be zero (section 4).
 
   Preconditions: installed copy running (install-smoke first), taskbar on the
   bottom edge at 1920x1200 left-aligned (shell click points derive from the
@@ -296,10 +296,11 @@ function Invoke-Edge([string]$edge) {
 # non-empty. The card adds ~500 x 240 px of surface (above the pill on a
 # bottom bar, below it on a top bar), so the box grows in either orientation.
 # The region-count test ui-smoke uses only works while the pill is a
-# WS_CHILD: in safe mode the pill is top-level and FindPill resolves to the
-# *same* window as the host, whose region always carries the pill and never
-# reads empty - which is exactly why the first acceptance run scored 0/20 on
-# every horizontal edge while the embedded matrix combos scored 2/2.
+# WS_CHILD: when an embed is refused the pill falls back to top-level and
+# FindPill resolves to the *same* window as the host, whose region always
+# carries the pill and never reads empty - which is exactly why the first
+# acceptance run scored 0/20 on every horizontal edge while the embedded
+# matrix combos scored 2/2.
 function Get-UnionBox {
     $rects = [TbiUi]::ScreenRects($script:pill, $script:h)
     if ($rects.Count -eq 0) { return $null }
@@ -428,25 +429,13 @@ function Restart-Island {
     Stop-Island
     Start-Island -ArgumentList $ArgumentList
 }
-# Taskbar mode is read from settings.json at startup (window.rs EMBED_MODE),
-# so a file edit + restart is the tray menu's equivalent for automation.
-function Set-IslandMode([string]$mode) {
-    $raw = Get-Content -Path $settingsPath -Raw
-    if ($raw -match '"taskbarMode"') {
-        $raw = $raw -replace '"taskbarMode"\s*:\s*"[a-z]+"', ('"taskbarMode": "' + $mode + '"')
-    } else {
-        $raw = $raw -replace '(\r?\n})$', (',' + "`r`n" + '  "taskbarMode": "' + $mode + '"' + '$1')
-        if ($raw -notmatch '"taskbarMode"') { $raw = $raw -replace '}$', ('  "taskbarMode": "' + $mode + '"}' ) }
-    }
-    Set-Content -Path $settingsPath -Value $raw -NoNewline -Encoding ASCII
-    $script:settingsChanged = $true
-}
+# Taskbar mode is gone in 0.13.1 (owner: the pill always embeds), so there
+# is no settings.json key to flip and no mode to restore afterwards.
 
 # ---- transcript state ------------------------------------------------------
 $script:start = Get-Date
 $script:themeChanged = $false
 $script:ttbChanged = $false
-$script:settingsChanged = $false
 $wasSystem = $null
 $wasApps = $null
 $ttbBackup = Join-Path $out 'ttb-settings.backup.json'
@@ -464,15 +453,11 @@ try {
     Copy-Item -Path $ttbSettings -Destination $ttbBackup -Force
     Copy-Item -Path $settingsPath -Destination $settingsBackup -Force
 
-    # ---- prep: relaunch with the log, pin, wait out the safe-mode toast ----
+    # ---- prep: relaunch with the log and pin --------------------------------
     Stop-Island
     Remove-Item -Path $logPath -ErrorAction SilentlyContinue
     Start-Island
     Write-Host "island windows: host $script:h, pill $script:pill"
-
-    # The safe-mode tray balloon is a real toast; it takes the top-right of
-    # the screen for a few seconds and must be gone before any clicking.
-    Start-Sleep -Milliseconds 12000
 
     $baseline = (Get-Log) | Where-Object { $_ -match 'anchor\.edge: raw=' } | Select-Object -First 1
     if ($baseline -match '-> Bottom') {
@@ -496,29 +481,16 @@ try {
     # the real bar, but a WS_CHILD pill stays parented to that real bottom
     # bar: anchor::pill_child computes top = window.top - taskbar.top =
     # 0 - 1140 = -1140, a child entirely outside its parent - clipped away,
-    # invisible, no hit-test (the 0/20 top-edge cycles in every embedded run;
-    # anchor.rs is byte-identical to 0.12.0, so this is a harness limit, not
-    # a regression). A real top bar moves the parent with it, which a harness
-    # cannot do, so the synthetic-edge cycles run as a separate pill:
-    # WM_APP_PILL_MODE (WM_APP+57, wparam = TaskbarMode::code(), Separate =
-    # 2); apply_taskbar_mode persists the choice and finally restores the
-    # backup. Phase 3 re-embeds for the Explorer-restart test.
+    # invisible, no hit-test. A real top bar moves the parent with it, which
+    # a harness cannot do, and 0.13.1 has no mode option left to work around
+    # it (the pill always embeds - owner decision), so the synthetic top-edge
+    # open/close cycles are skipped with an honest note instead. anchor.rs is
+    # byte-identical to 0.12.0, so this is a harness limit, not a regression.
     $trayP1 = [TbiUi]::FindByClass('Shell_TrayWnd')
     $pillIsChild = ($script:pill -ne [IntPtr]::Zero -and $trayP1 -ne [IntPtr]::Zero -and
         [TbiProbe]::GetParent($script:pill) -eq $trayP1)
     if ($pillIsChild) {
-        $since = (Get-Log).Count
-        [void][TbiProbe]::PostMessage($script:h, 0x8039, [IntPtr]2, [IntPtr]::Zero)
-        $script:settingsChanged = $true   # apply_taskbar_mode saves the choice
-        if (Wait-Log 'pill\.mode: separate' $since 4000) {
-            if (-not (Refresh-Island)) { throw 'island windows lost after switching to a separate pill' }
-            Note 'embedded pill + --simulate-edge would clip the child outside the real bar; phase 1 runs as a separate pill'
-        } else {
-            Note 'WM_APP_PILL_MODE did not report pill.mode: separate; top-edge cycles will be skipped'
-        }
-        $trayP1 = [TbiUi]::FindByClass('Shell_TrayWnd')
-        $pillIsChild = ($script:pill -ne [IntPtr]::Zero -and $trayP1 -ne [IntPtr]::Zero -and
-            [TbiProbe]::GetParent($script:pill) -eq $trayP1)
+        Note 'embedded pill + --simulate-edge would clip the child outside the real bar; top-edge cycles skipped'
     }
 
     # Baseline (real bottom edge, no flip needed): 20x open/close.
@@ -573,9 +545,19 @@ try {
     $before = (Get-Log).Count
     if (Invoke-Edge 'bottom') { $flips++ }
     $resumed = Wait-Log 'island\.resume: top/bottom taskbar' $before 4000
+    # The pill is released and re-created around an edge flip, so the cached
+    # handles can be stale: re-resolve them before asserting anything.
+    [void](Refresh-Island)
     Start-Sleep -Milliseconds 300
-    $pillBack = ((Get-HostRects).Count -gt 0)
-    Report 'bottom edge: auto-resume, pill back, notice gone' ($resumed -and $pillBack)
+    # The card is closed here, so the *host* region is NULLREGION by design
+    # (the pill child owns the visible region) - "pill back" asserts on the
+    # pill itself, "notice gone" on the host the notice used to paint into.
+    $pillBack = [TbiProbe]::IsWindowVisible($script:pill) -and
+        ([TbiUi]::RegionRects($script:pill).Count -gt 0)
+    $noticeGone = ((Get-HostRects).Count -eq 0)
+    Report 'bottom edge: auto-resume, pill back, notice gone' `
+        ($resumed -and $pillBack -and $noticeGone) `
+        "resume=$resumed pill=$pillBack noticeGone=$noticeGone"
     Report 'every edge flip committed through the 150 ms debounce' ($flips -eq 4) "$flips/4 flips"
     Test-OpenClose 'bottom edge (after resume)' $Cycles | Out-Null
 
@@ -594,7 +576,7 @@ try {
 
     # ---- phase 3: explorer restart (needs a WS_CHILD pill) -----------------
     Write-Host ''
-    Write-Host 'phase 3: Explorer restart re-attach (embedded mode)'
+    Write-Host 'phase 3: Explorer restart re-attach (always embedded)'
     # A shell-flyout cycle earlier in the run can wedge the taskbar's window
     # list: FindWindowW still returns Shell_TrayWnd (the island's own lookup
     # is immune, so geometry and the pill stay correct) but EnumWindows no
@@ -642,7 +624,6 @@ try {
     $lastDetail = 'not attempted'
     for ($a = 1; $a -le 3 -and -not $embedded; $a++) {
         $attempts = $a
-        Set-IslandMode 'embedded'
         $since = (Get-Log).Count
         Restart-Island
         # The embed decision is logged during startup; wait for it rather than
@@ -651,24 +632,14 @@ try {
         $state = Get-EmbedState
         $embedded = $state.ok
         $lastDetail = $state.detail
-        if ($embedded) { break }
-
-        # Section 4's own retry: the tray's Taskbar mode choice posts
-        # WM_APP_PILL_MODE (WM_APP + 57, wparam = TaskbarMode::code(),
-        # Embedded = 1) and apply_taskbar_mode clears the one-shot
-        # EMBED_REFUSED before rebuilding the pill - a fresh process is not
-        # the only way out of a refused embed.
-        Note "attempt $a did not embed ($lastDetail); re-applying Taskbar mode"
-        $since2 = (Get-Log).Count
-        [void][TbiProbe]::PostMessage($script:h, 0x8039, [IntPtr]1, [IntPtr]::Zero)
-        Wait-Log 'pill\.mode|pill\.embed' $since2 6000 | Out-Null
-        Start-Sleep -Milliseconds 600
-        $state = Get-EmbedState
-        $embedded = $state.ok
-        $lastDetail = $state.detail
-        if (-not $embedded) { Note "retry after Taskbar mode did not embed ($lastDetail)" }
+        if (-not $embedded) {
+            # A refused embed is sticky for the process (EMBED_REFUSED), and
+            # 0.13.1 has no mode switch left that clears it - a fresh process
+            # is the only retry, which is exactly what the next pass gives.
+            Note "attempt $a did not embed ($lastDetail); restarting for a fresh embed decision"
+        }
     }
-    Report 'Taskbar mode Always embedded: pill is a WS_CHILD' $embedded `
+    Report 'pill embeds into the taskbar (WS_CHILD of Shell_TrayWnd)' $embedded `
         "$lastDetail after $attempts attempt(s)"
     if (-not $embedded) {
         $embedLines = @((Get-Log) | Where-Object { $_ -match 'pill\.embed' })
@@ -852,7 +823,7 @@ public class TbiTaskbarWatch : Form {
         Report 'TranslucentTB material x mode matrix' $null 'skipped by -SkipMatrix'
     } else {
         Write-Host ''
-        Write-Host 'phase 5: TranslucentTB material x pill-mode matrix (6 combos, dark + light)'
+        Write-Host 'phase 5: TranslucentTB material matrix (3 materials, dark + light)'
         $ttbApp = Get-StartApps | Where-Object { $_.Name -like '*Translucent*' } | Select-Object -First 1
         if (-not $ttbApp) {
             Report 'TranslucentTB matrix' $null 'TranslucentTB not in StartApps'
@@ -871,22 +842,15 @@ public class TbiTaskbarWatch : Form {
                 $raw = $raw -replace '"accent":\s*"[a-z]+"', ('"accent": "' + $accent + '"')
                 Set-Content -Path $ttbSettings -Value $raw -NoNewline -Encoding UTF8
                 $script:ttbChanged = $true
-                $before = (Get-Log).Count
                 Start-Process -FilePath "shell:AppsFolder\$ttbAumid" | Out-Null
                 $deadline = (Get-Date).AddSeconds(20)
                 while ((Get-Date) -lt $deadline) {
                     if (Get-Process -Name TranslucentTB -ErrorAction SilentlyContinue) { break }
                     Start-Sleep -Milliseconds 250
                 }
-                # A live process is not enough: an `auto` combo decides from
-                # the island's own coexist watcher, so wait until the *island*
-                # acknowledges TTB. The first matrix combo restarted before
-                # that landed and honestly (but wrongly for the test) embedded
-                # under a tool it had not yet seen - the clear/auto failure in
-                # the first acceptance run.
-                if (-not (Wait-Log 'coexist\.watch: TranslucentTB started' $before 12000)) {
-                    Note 'TranslucentTB did not report back to the island watcher within 12 s'
-                }
+                # No island-side acknowledgement to wait for since 0.13.1:
+                # the pill embeds under every material, so only TTB's own
+                # restyle of the bar has to land before the first shot.
                 Start-Sleep -Milliseconds 1500    # the taskbar restyles
             }
             function Set-Theme([int]$sys, [int]$apps) {
@@ -897,31 +861,24 @@ public class TbiTaskbarWatch : Form {
                 Start-Sleep -Milliseconds 500
             }
 
-            $combos = @(
-                @{ material = 'clear';    mode = 'auto' },
-                @{ material = 'clear';    mode = 'embedded' },
-                @{ material = 'blur';     mode = 'auto' },
-                @{ material = 'blur';     mode = 'embedded' },
-                @{ material = 'acrylic';  mode = 'auto' },
-                @{ material = 'acrylic';  mode = 'embedded' }
-            )
+            $materials = @('clear', 'blur', 'acrylic')
             $currentMaterial = $null
-            foreach ($combo in $combos) {
-                if ($combo.material -ne $currentMaterial) {
-                    Set-TtbAccent $combo.material
-                    $currentMaterial = $combo.material
+            foreach ($material in $materials) {
+                if ($material -ne $currentMaterial) {
+                    Set-TtbAccent $material
+                    $currentMaterial = $material
                 }
-                Set-IslandMode $combo.mode
                 $since = (Get-Log).Count
                 Restart-Island
-                # Wait for the startup decision (safe-mode scan or the embed)
-                # so the assertion below cannot race the SetParent.
-                Wait-Log 'coexist\.scan|coexist: safe mode|pill\.embed' $since 8000 | Out-Null
-                if (-not (Set-Pin 'Some(Timer)')) { Note "pin walk failed for $($combo.material)/$($combo.mode)" }
+                # Wait for the startup embed so the assertion below cannot
+                # race the SetParent.
+                Wait-Log 'pill\.embed' $since 8000 | Out-Null
+                if (-not (Set-Pin 'Some(Timer)')) { Note "pin walk failed for $material" }
                 Close-Card
 
-                # The pill mode must be what was asked for. Shell_TrayWnd is
-                # polled: one EnumWindows pass can miss it.
+                # The pill embeds under every material - 0.13.1 has no mode
+                # to ask for, it is always WS_CHILD. Shell_TrayWnd is polled:
+                # one EnumWindows pass can miss it.
                 $trayM = [IntPtr]::Zero
                 for ($w = 0; $w -lt 20 -and $trayM -eq [IntPtr]::Zero; $w++) {
                     $trayM = [TbiUi]::FindByClass('Shell_TrayWnd')
@@ -930,10 +887,9 @@ public class TbiTaskbarWatch : Form {
                 $pillM = [TbiUi]::FindPill('TaskbarIsland')
                 $isChild = ($pillM -ne [IntPtr]::Zero -and $trayM -ne [IntPtr]::Zero -and
                     [TbiProbe]::GetParent($pillM) -eq $trayM)
-                $wantChild = ($combo.mode -eq 'embedded')
-                Report "$($combo.material)/$($combo.mode): pill mode as configured" ($isChild -eq $wantChild) `
-                    "child=$isChild want=$wantChild"
-                if ($isChild -ne $wantChild) {
+                Report "$($material): pill embedded (WS_CHILD of Shell_TrayWnd)" ([bool]$isChild) `
+                    "child=$isChild want=True"
+                if (-not $isChild) {
                     Note "tray: $([TbiProbe]::TrayDiag())"
                     Note (Get-CycleDiag)
                 }
@@ -941,36 +897,27 @@ public class TbiTaskbarWatch : Form {
                 # Exercise the card twice - this is the crash matrix path.
                 $ok = 0
                 for ($i = 0; $i -lt 2; $i++) { if (Test-OneCycle) { $ok++ } }
-                Report "$($combo.material)/$($combo.mode): card open/close" ($ok -eq 2) "$ok/2"
+                Report "$($material): card open/close" ($ok -eq 2) "$ok/2"
                 if ($ok -lt 2) { Note (Get-CycleDiag) }
 
-                # Dark shot of the pill strip; light shot on the auto combos.
-                $strip = [TbiUi]::ScreenRects($script:pill, $script:h)
-                if ($strip.Count -gt 0) {
-                    $b = [TbiUi]::BBox($strip)
-                    $x = [Math]::Max(0, $b.Left - 260)
-                    $w = [Math]::Min(1920, $b.Right + 60) - $x
-                    Save-Screen (Join-Path $out ("mat-{0}-{1}-dark.png" -f $combo.material, $combo.mode)) `
-                        $x ([Math]::Max(0, $b.Top - 30)) $w ([Math]::Min(1200, $b.Bottom + 30) - [Math]::Max(0, $b.Top - 30))
-                } else {
-                    Report "$($combo.material)/$($combo.mode): pill visible for shot" $false 'empty region'
-                }
-
-                if ($combo.mode -eq 'auto') {
-                    Set-Theme 1 1
+                # Dark and light shots of the pill strip, per material.
+                foreach ($tone in @('dark', 'light')) {
+                    if ($tone -eq 'light') { Set-Theme 1 1 }
                     $strip = [TbiUi]::ScreenRects($script:pill, $script:h)
                     if ($strip.Count -gt 0) {
                         $b = [TbiUi]::BBox($strip)
                         $x = [Math]::Max(0, $b.Left - 260)
                         $w = [Math]::Min(1920, $b.Right + 60) - $x
-                        Save-Screen (Join-Path $out ("mat-{0}-{1}-light.png" -f $combo.material, $combo.mode)) `
+                        Save-Screen (Join-Path $out ("mat-{0}-{1}.png" -f $material, $tone)) `
                             $x ([Math]::Max(0, $b.Top - 30)) $w ([Math]::Min(1200, $b.Bottom + 30) - [Math]::Max(0, $b.Top - 30))
+                    } else {
+                        Report "$($material)/$($tone): pill visible for shot" $false 'empty region'
                     }
-                    Set-Theme 0 0
+                    if ($tone -eq 'light') { Set-Theme 0 0 }
                 }
 
                 $mAlive = $null -ne (Get-Process -Name taskbar-island -ErrorAction SilentlyContinue)
-                Report "$($combo.material)/$($combo.mode): process alive" ([bool]$mAlive)
+                Report "$($material): process alive" ([bool]$mAlive)
             }
         }
     }
@@ -1006,9 +953,16 @@ finally {
         [TbiUi]::BroadcastSettingChange()
         Note "theme restored ($wasSystem/$wasApps)"
     }
-    if ($settingsChanged -and (Test-Path -Path $settingsBackup)) {
-        Copy-Item -Path $settingsBackup -Destination $settingsPath -Force
-        Note 'island settings.json restored'
+    # Nothing writes settings.json on our behalf since 0.13.1 (no mode to
+    # persist), but the running island may still save its own state during
+    # the run: restore the pre-run file whenever it actually changed.
+    if ((Test-Path -Path $settingsBackup) -and (Test-Path -Path $settingsPath)) {
+        $was = (Get-FileHash -Path $settingsBackup).Hash
+        $now = (Get-FileHash -Path $settingsPath).Hash
+        if ($was -ne $now) {
+            Copy-Item -Path $settingsBackup -Destination $settingsPath -Force
+            Note 'island settings.json restored (it changed during the run)'
+        }
     }
     if ($ttbChanged -and (Test-Path -Path $ttbBackup)) {
         Stop-Process -Name TranslucentTB -Force -ErrorAction SilentlyContinue
@@ -1018,7 +972,7 @@ finally {
         if ($ttbApp) { Start-Process -FilePath ("shell:AppsFolder\" + $ttbApp.AppID) | Out-Null }
         Note 'TranslucentTB config restored + restarted'
     }
-    # Leave the island exactly as found: installed copy, real edge, Auto mode.
+    # Leave the island exactly as found: installed copy, real edge.
     Stop-Island
     if ($exe) {
         $env:TBI_LOG = '1'
@@ -1027,7 +981,7 @@ finally {
     }
     Copy-Item -Path $logPath -Destination (Join-Path $out 'log.txt') -Force -ErrorAction SilentlyContinue
     Remove-Item -Path $logPath -ErrorAction SilentlyContinue
-    Note 'island relaunched clean (real edge, Taskbar mode Auto)'
+    Note 'island relaunched clean (real edge, always embedded)'
 }
 
 # ---- summary ---------------------------------------------------------------

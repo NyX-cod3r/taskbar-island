@@ -1,41 +1,35 @@
-# Taskbar modes
+# Taskbar embedding
 
-**Which pill mode shipped in v0.11:** v0.11.0 ships the **embedded** pill — the island's pill is a
-`WS_CHILD` window re-parented into `Shell_TrayWnd` (§7 Stage A), so it lives inside the taskbar's
-own child list, hides and shows with the bar, never fights the taskbar for z-order, and needs no
-separate top-level window at rest. The embedded child is created once at startup and healed by the
-2 s z-order guard (a dead pill after an Explorer restart is re-embedded on `TaskbarCreated`, a live
-one is only re-raised when a taskbar sibling sits above it). If the taskbar refuses the embed
-(`SetParent`/`SetWindowPos` sequence fails), the app falls back to the **separate** top-level pill —
-the card window draws the pill itself exactly as before Stage A — and logs `pill.embed: refused`.
-The card/flyout itself is and remains a separate top-level popup in both modes.
+**v0.13.1: the pill always embeds.** The island's pill is a `WS_CHILD` window
+re-parented into `Shell_TrayWnd` (§7 Stage A), so it lives inside the taskbar's own
+child list, hides and shows with the bar, never fights the taskbar for z-order, and needs
+no separate top-level window at rest. There is no setting, menu row or detector that can
+change that — see `docs/compat.md` for the owner's decision and what was removed.
 
-## Modes (v0.12.0)
+The embedded child is created once at startup and healed by the 2 s z-order guard (a
+dead pill after an Explorer restart is re-embedded on `TaskbarCreated`, a live one is
+only re-raised when a taskbar sibling sits above it). If the taskbar refuses the embed
+(`SetParent`/`SetWindowPos` sequence fails), `EMBED_REFUSED` latches for the session and
+the app falls back to the **separate** top-level pill — the card window draws the pill
+itself exactly as before Stage A — logging `pill.embed: refused`; a fresh Explorer
+(`TaskbarCreated`) clears the latch and retries. The card/flyout itself is and remains a
+separate top-level popup in both arrangements.
 
-v0.12.0 adds three things on top of v0.11's always-embedded pill: a **`Taskbar mode`
-choice** (Auto / Always embedded / Always separate) with **safe mode** under another
-taskbar tool, and **edge awareness** — the island now follows the taskbar to the top
-edge, and pauses with a notice card when the bar sits on a left or right edge. The
-`Island position` setting remains dropped (Auto-only placement, owner decision); the
-flyout stays 400×192 on every edge.
+## History: modes (v0.12.0 → removed in v0.13.1)
 
-### `Taskbar mode` and safe mode (§4)
+v0.12.0 added a **`Taskbar mode`** choice (Auto / Always embedded / Always separate)
+with **safe mode** under another taskbar tool: detection ran at launch (ToolHelp process
++ Explorer module snapshot) and later via a WMI process-creation event — no polling —
+and in **Auto** a detected tool dropped the pill out of the bar and raised one tray
+notice per process, because embedding into a bar another tool has re-styled is the
+configuration that produced Event Viewer 1000/1002 plus a WER CrashDump.
 
-Right-click the tray icon → **Taskbar mode**: **Auto** (default), **Always embedded**,
-**Always separate**, remembered in `settings.json` under `taskbarMode` and applied
-immediately (no restart). Detection of TranslucentTB / Windhawk / ExplorerPatcher /
-StartAllBack / TaskbarX / RoundedTB runs at launch (ToolHelp process + Explorer module
-snapshot) and later via a WMI process-creation event — no polling. In **Auto**, a
-detected tool drops the pill out of the bar (the card window draws it as a top-level
-window, the pre-0.11 arrangement) and raises one tray notice per process; embedding into
-a bar another tool has re-styled is the configuration that produced Event Viewer
-1000/1002 plus a WER CrashDump. **Always embedded** overrides the safety net (the
-owner's call), **Always separate** never embeds. Detection does not un-detect within a
-session — a bouncing pill would re-hand Explorer a child window on every bounce.
-Full detail, the material × pill-mode look test and the crash evidence to watch:
-`docs/compat.md`.
+The owner reported the resulting non-embedding under TranslucentTB as a bug for
+v0.13.1 — *"keep it always no need of options at all"* — so the choice, the setting, the
+detection and the notice are all gone; only the `EMBED_REFUSED` failure path above
+survives. Evidence and the look test: `docs/compat.md`.
 
-### Edges (§2 top/bottom, §3 left/right)
+## Edges (§2 top/bottom, §3 left/right)
 
 The edge comes from `SHAppBarMessage(ABM_GETTASKBARPOS)` with a rect fallback, re-read
 on `LOCATIONCHANGE` / `WM_SETTINGCHANGE` / `TaskbarCreated` / display-DPI change, each
@@ -64,3 +58,12 @@ move — a storm of `LOCATIONCHANGE`s — flips the island exactly once
 transposes the bar onto any edge of the same monitor, so all four paths can be exercised
 on a machine whose real taskbar never moves — including the pause/resume cycle. Parsed
 in `main` before any geometry runs.
+
+**Harness limit:** the flag never moves the *real* bar, and `anchor::pill_child` computes
+the child's `top` against that real bar. On a synthetic top edge a `WS_CHILD` pill
+therefore lands at `top = 0 - taskbar_top`, clipped outside its parent — invisible, no
+hit-test — while a real top bar moves the parent with it, which a harness cannot do.
+`anchor.rs` is byte-identical across v0.12.0 → v0.13.1, so this is a harness limit, not
+a regression; since v0.13.1 has no mode left to switch to, `tools\tests\edge-smoke.ps1`
+skips the synthetic top-edge open/close cycles with an honest note and runs them on the
+real bottom edge instead.

@@ -170,24 +170,6 @@ public class TbiE2e {
         return FindByClass(cls);
     }
 
-    // Top-level window whose *text* contains $needle. The safe-mode balloon
-    // is matched on its text because its class differs between shells, and
-    // the notice string is the only place that text exists.
-    public static IntPtr ByText(string needle) {
-        IntPtr found = IntPtr.Zero;
-        EnumProc probe = (h, l) => {
-            if (!IsWindowVisible(h)) return true;
-            var sb = new StringBuilder(1024);
-            GetWindowTextW(h, sb, 1024);
-            if (sb.ToString().IndexOf(needle, StringComparison.OrdinalIgnoreCase) >= 0) {
-                found = h; return false;
-            }
-            return true;
-        };
-        EnumWindows(probe, IntPtr.Zero);
-        return found;
-    }
-
     // The window that would actually receive a click at this point, resolved
     // to its root so an internal child still counts as our own window.
     public static IntPtr At(int x, int y) {
@@ -456,34 +438,12 @@ function Get-FlyRect {
     }
 }
 
-# The §4 safe-mode notice is a one-shot tray balloon that lands exactly on
-# the Convert button. It is a *different window*, so a click that reaches it
-# dismisses it and takes the card down with it (a shell window taking
-# foreground closes the card, spec 1). Clear it while no card is open: the
-# notice fires once per process, so this is the only time it can interfere.
-# Clicking it is safe - tray_proc only reacts to button-up/context-menu
-# events, and a balloon click arrives as NIN_BALLOONUSERCLICK.
-function Clear-Balloon([int]$WaitMs) {
-    $deadline = [DateTime]::UtcNow.AddMilliseconds($WaitMs)
-    $b = [TbiE2e]::ByText('TranslucentTB')
-    while ($b -eq [IntPtr]::Zero -and [DateTime]::UtcNow -lt $deadline) {
-        Start-Sleep -Milliseconds 250
-        $b = [TbiE2e]::ByText('TranslucentTB')
-    }
-    if ($b -eq [IntPtr]::Zero) {
-        Write-Host '  no safe-mode balloon'
-        return $true
-    }
-    $r = [TbiE2e]::Rect($b)
-    Write-Host ("  clearing safe-mode balloon ({0},{1})-({2},{3})" -f `
-            $r.Left, $r.Top, $r.Right, $r.Bottom)
-    [TbiE2e]::Click([int](($r.Left + $r.Right) / 2), [int](($r.Top + $r.Bottom) / 2))
-    for ($w = 0; $w -lt 40; $w++) {
-        Start-Sleep -Milliseconds 150
-        if ([TbiE2e]::ByText('TranslucentTB') -eq [IntPtr]::Zero) { return $true }
-    }
-    return $false
-}
+# No balloon pre-clear since 0.13.1: the §4 safe-mode notice it existed for
+# was removed with the always-embed change (docs/compat.md), so the island
+# raises no startup balloon that could sit between the pointer and the
+# Convert button. Step 3 below still proves the point is ours from the window
+# under it and retries on any overlay, which covers a balloon from *another*
+# app - the case the old pre-clear could not have caught either.
 
 # Is the card actually open? Not "does our HWND own this point" - the host's
 # window rect still spans the flyout area after the card closes, while its
@@ -630,9 +590,11 @@ $script:cy = 0
 $script:flyPx = $null
 $script:shelfTile = $null
 
-# Clear the one-time safe-mode balloon before any card is open, so it can
-# never sit between the pointer and the Convert button.
-Check 'safe-mode balloon cleared' (Clear-Balloon 10000) 'balloon gone before the card opens'
+# No pre-open balloon clear since 0.13.1: the §4 safe-mode notice it existed
+# for was removed with the always-embed change (docs/compat.md), so no island
+# balloon can land on the Convert button any more. Step 3 below still proves
+# the point is ours from the window under it and retries on any overlay, so a
+# balloon from *another* app is caught there instead of being pre-cleared.
 
 try {
     $pin = Set-Pin 'Some(Shelf)'

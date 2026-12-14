@@ -1,30 +1,35 @@
 # Testing
 
 What is tested in this repository, what is skipped, and why. The current gate
-evidence was produced on branch `v0.13.0` on 2026-12-02/03 (the v0.12.0 gates ran
-on 2026-11-28 with tag `v0.12.0`, the v0.11 gates on 2026-11-19/22, the v0.10
-gates on 2026-11-16 and the v0.9 gates on 2026-11-15); the quoted v0.8.0 logs
-were rescued from the scratch logs at the workspace root before those were
-deleted by the v0.9 cleanup (`docs/cleanup-plan.md`).
+evidence was produced on branch `v0.13.1` on 2026-12-14 (the v0.13.0 gates ran
+on 2026-12-02/03, the v0.12.0 gates on 2026-11-28 with tag `v0.12.0`, the v0.11
+gates on 2026-11-19/22, the v0.10 gates on 2026-11-16 and the v0.9 gates on
+2026-11-15); the quoted v0.8.0 logs were rescued from the scratch logs at the
+workspace root before those were deleted by the v0.9 cleanup
+(`docs/cleanup-plan.md`).
 
-## Rust gates (current, v0.13)
+## Rust gates (current, v0.13.1)
 
-Branch `v0.13.0` — the Convert rebuild's non-UI layer (recipe registry,
-capability probe, detection, job queue) plus the Convert UI migration and the
-opaque card fill — evidence from 2026-12-02/03:
+Branch `v0.13.1` — the owner's patch: the Taskbar mode options are gone (the
+pill is always `WS_CHILD`), the idle call card pins its rows to the ends of the
+content column, and the Open Phone Link button is icon-only (handset + Phone
+Link mark) — evidence from 2026-12-14:
 
-| Gate | Command | Result (2026-12-02) |
+| Gate | Command | Result (2026-12-14) |
 | --- | --- | --- |
-| Unit/integration tests | `cargo test` | **370 passed, 0 failed, 2 ignored** |
+| Unit/integration tests | `cargo test` | **366 passed, 0 failed, 2 ignored** |
 | Clippy | `cargo clippy --all-targets -- -D warnings` | Clean, no diagnostics |
 | Format | `cargo fmt --all` (then `--check`) | Clean, no diffs |
-| Release build | `tools\build.ps1 -Mode Installer` | Green, manifest gate passed (`exactly one <assembly> root including <msix>`), `dist\TaskbarIsland-Setup.exe` for 0.13.0 |
+| Release build | `tools\build.ps1 -Mode Installer` | Green, manifest gate passed (`exactly one <assembly> root including <msix>`), `dist\TaskbarIsland-Setup.exe` for 0.13.1 |
 | Installer gate | `powershell -File tools\tests\install-smoke.ps1` | **8 checked, 0 failed** (stop → install → exe/version → byte-match against `target\release` → launch → pill/tray windows → single-instance) |
-| Live Convert end to end | `powershell -File tools\tests\convert-e2e.ps1` (dark) and `-Light` (light) | **7 checked, 0 failed** on both themes — shelf card → Convert button → quick grid → More → Back → `image.to.png` → `photo.png` on disk (96×64, 7074 bytes); evidence in `target\soak\convert\` and `target\soak\convert-light\` |
+| Live Convert end to end | `powershell -File tools\tests\convert-e2e.ps1` (dark) and `-Light` (light) | **6 checked, 0 failed** on both themes — shelf card → Convert button → quick grid → More → Back → `image.to.png` → `photo.png` on disk (96×64, 7074 bytes); evidence in `target\soak\convert\` |
 | Card UI screenshots | `powershell -File tools\tests\ui-smoke.ps1` | exit 0 — 13 PNGs + `pins.log` (61 notches, final pin `None`, theme restored) in `target\soak\ui\` |
-| §5/§6 acceptance | `powershell -File tools\tests\edge-smoke.ps1` | **47 passed, 0 failed, 2 skipped** (run 6, 2026-12-03) — see "Acceptance (v0.13)" below |
+| §5/§6 acceptance | `powershell -File tools\tests\edge-smoke.ps1` | **37 passed, 0 failed, 3 skipped** (2026-12-14) — see "Acceptance (v0.13.1)" below |
 | Recipe schema | `build.rs` → `check_recipes()` before windres | every `assets/recipes/*.json` validated at build time; a malformed recipe fails `cargo build` |
 | Ignored tests | `convert::jobs::live_external_engines_convert_real_files` (needs live engines), `engines::probe::tests::probe_timing_reports_warm_and_cold_loads` (perf evidence: `cargo test probe_timing -- --ignored --nocapture`) | run by hand |
+
+The v0.13.0 numbers these replace (2026-12-02/03): 370 passed / 0 failed /
+2 ignored, convert-e2e 7 checked on both themes, edge-smoke run 6 = 47/0/2.
 
 ### §4 coverage of the Convert layer (v0.13)
 
@@ -59,18 +64,21 @@ never opens a pill, a card window or a hit map. It seeds
 the installed exe with `TBI_LOG=1`, walks the pin to Shelf off the app's own
 `activity.show:` lines, then clicks through shelf → Convert → quick grid →
 More → Back → the `image.to.png` tile, and fails unless `photo.png` appears
-beside the input. Run of 2026-12-02: **7 checked, 0 failed**, evidence in
-`target\soak\convert\`.
+beside the input. Run of 2026-12-14: **6 checked, 0 failed** on both themes,
+evidence in `target\soak\convert\`.
 
 | Check | Result |
 | --- | --- |
-| safe-mode balloon cleared | pass — the two one-shot tray balloons land over the Convert button and are cleared before any card opens |
 | pin shelf | pass — reached `Some(Shelf)` |
 | flyout span | pass — measured 610 px, want 610 (±6) at 125 % DPI |
-| centred over pill | pass — flyout 1329 vs pill 1329 |
+| centred over pill | pass — flyout 1369 vs pill 1369 |
 | convert button reachable | pass — window at the click point is ours |
-| convert view opened | pass — tile 0 changed by **302** after the click |
+| convert view opened | pass — tile 0 changed after the click |
 | output written | pass — `photo.png` 7074 bytes, decodes 96×64 `Format24bppRgb` |
+
+(The v0.13.0 run's seventh check, "safe-mode balloon cleared", is gone with the
+safe mode it covered — `coexist.rs` and its tray balloons were deleted in
+v0.13.1.)
 
 `convert.log` carries the live trail the queue used to omit entirely
 (`run_pipeline` is `#[cfg(test)]`, so the shipping path was silent):
@@ -105,6 +113,40 @@ scores the same **7 checked, 0 failed**, evidence in
 `target\soak\convert-light\`. The theme half of the card matrix rides along in
 `tools\tests\ui-smoke.ps1` (exit 0): 13 PNGs in `target\soak\ui\`, 61 notches,
 final pin `None`, theme restored.
+
+### Acceptance (v0.13.1)
+
+`tools\tests\edge-smoke.ps1` on 2026-12-14 (installed 0.13.1, 1920x1200 @ 125 %,
+TranslucentTB 2026.2.0.0, bottom taskbar): **37 passed / 0 failed / 3 skipped**,
+evidence in `target\soak\edge\`.
+
+- **Phase 1, edges**: bottom 20/20, all four flips through the 150 ms
+  debounce, left/right pause + one notice each, auto-resume on returning to a
+  horizontal edge, bottom again 20/20 after resume. The resume check is fixed
+  this run: it used to assert the *host* region, which is `NULLREGION` by
+  design once the card is closed (the pill child owns the visible region), so
+  it failed even though the log line landed — it now re-resolves the handles
+  (the pill is released/re-created around an edge flip) and asserts the pill's
+  own visibility + region for "pill back" and the host's emptiness for
+  "notice gone".
+- **Phase 2, shell elements**: Start / clock / quick settings ×20 each,
+  **0 pill blinks** across all 60 clicks.
+- **Phase 3, Explorer restart**: the `EnumWindows`-misses-`Shell_TrayWnd`
+  wedge was detected and healed by restarting Explorer; the pill re-embedded
+  first try (`WS_CHILD` of `Shell_TrayWnd`) and attached **259 ms before the
+  `TaskbarCreated` broadcast** (964 ms after the visible bar).
+- **Phase 4, fullscreen**: pill-centre pixel is the white form (no
+  float-over), island back afterwards, 0 panics.
+- **Phase 5, TranslucentTB material matrix**: clear / blur / acrylic all
+  `child=True`, card open/close 2/2 each, process alive (dark + light).
+- **Phase 6**: 0 Event Viewer 1000/1002, 0 new crash dumps, 0 panic lines;
+  theme/TTB restored, island relaunched clean.
+
+The 3 skips are the standing honest ones: the synthetic top-edge cycles (a
+`WS_CHILD` pill clips under `--simulate-edge`'s synthetic bar — harness limit,
+`anchor.rs` unchanged from v0.13.0), a natural auto-hide hide→reveal (this
+environment cannot tuck the bar) and the DPI matrix (not scriptable on the
+owner machine).
 
 ### Acceptance (v0.13)
 
@@ -166,7 +208,13 @@ The 2 skips are the standing honest ones: a natural auto-hide hide→reveal
 (this environment cannot tuck the bar) and the DPI matrix (not scriptable on
 the owner machine) — both reported by the script every run.
 
-### Not tested this pass (v0.13)
+### Not tested this pass (v0.13, still true for v0.13.1)
+
+- **v0.13.1 adds no new untested surface** beyond the inherited list: the
+  always-embed change is covered by the edge-smoke matrix above, and the
+  icon-only Open button was eyeballed in both tones (`ui-smoke.ps1`
+  `03-call-*`). A real Phone Link call still has not proven the call card's
+  live states.
 
 - **Cancel at 50 %/90 % and exit-while-converting** need the Convert card to
   drive them; the 10 % point is covered and the cancel APIs are unit-tested.
@@ -301,7 +349,7 @@ notch (66 lines for 61 notches + 5 restore notches).
 | `00-morph-midopen.png` | Card at t≈150 ms of the 460 ms open: laid out at final size but **content still transparent** (160 ms hold before the 280 ms fade) — spec 7's content delay, with the desktop bleeding through |
 | `01-auto-dark/light.png` | Auto with nothing else live resolves to the **shelf** (it holds 1 file), so it is pixel-identical to the shelf shot in light |
 | `02-music-*` | Music empty state, two-line text, and the §4 output chip (`Speak…`) at the end of the controls row |
-| `03-call-*` | Call empty state (`No active call` / `Open Phone Link`) |
+| `03-call-*` | Call empty state — header pinned top, box pinned bottom (`Phone Link` line + icon-only Open button: handset + Phone Link mark) |
 | `04-shelf-*` | Shelf with its one file tile and the `1` count |
 | `05-timer-*` | §6 stepper: `− 15:00 +`, "15 minutes · hold to repeat", full-width amber Start |
 | `06-clipboard-*` | Clipboard list, 30/30, filter tabs, pause and clear |

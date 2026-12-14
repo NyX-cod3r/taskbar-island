@@ -18,6 +18,10 @@ pub enum IconId {
     ChevronUp,
     /// Phone/tablet outline (the sheet's "Phone" transfer row).
     PhoneDevice,
+    /// Phone Link mark (v0.13.1 owner): the phone outline with two
+    /// interlocked links inside its screen — the idle/Ended box's Open
+    /// button pairs it with the [`Phone`](IconId::Phone) handset.
+    PhoneLink,
     Folder,
     Clock,
     Speaker,

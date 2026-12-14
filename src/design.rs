@@ -262,8 +262,14 @@ pub const CALL_LEAD: f32 = CALL_HEADER_H;
 /// Output button inside the connected box (design 132 x 44).
 pub const CALL_OUTPUT_W: f32 = 105.6;
 pub const CALL_OUTPUT_H: f32 = 35.2;
-/// Green "Open Phone Link" button of the no-call box (design 157 x 49).
-pub const CALL_OPEN_W: f32 = 111.2;
+/// Green "Open Phone Link" button of the no-call box — icon-only since the
+/// v0.13.1 owner swap: handset + Phone Link mark side by side (design 80 x 44).
+pub const CALL_OPEN_ICON: f32 = 17.6;
+/// Gap between the two glyphs inside that button (design 8 px).
+pub const CALL_OPEN_GAP: f32 = 6.4;
+/// Side padding around the glyph pair (design 14 px).
+pub const CALL_OPEN_PAD: f32 = 11.2;
+pub const CALL_OPEN_W: f32 = CALL_OPEN_PAD * 2.0 + CALL_OPEN_ICON * 2.0 + CALL_OPEN_GAP;
 // ------------------------------------------------ §7 idle card (v0.12.0)
 // With no call the card drops the action row entirely — dimmed Hold/End/Mute
 // only promised controls that do not exist — so the header and the box share
@@ -278,8 +284,17 @@ pub const LINE_CALL_IDLE: f32 = 18.0;
 pub const CALL_IDLE_TEXT: f32 = 11.2;
 /// Idle header tile tint: `CALL_GREEN` at 18 %.
 pub const CALL_IDLE_TILE_A: f32 = 0.18;
-/// Idle Open button (design 132 x 44) — the Output chip's own box size.
-pub const CALL_IDLE_OPEN_W: f32 = CALL_OUTPUT_W;
+/// Idle Open button — the same icon pair as the box button (v0.13.1).
+pub const CALL_IDLE_OPEN_W: f32 = CALL_OPEN_W;
+/// §7 idle card row tops (v0.13.1 owner fix): the header is pinned flush
+/// to the top of the content column and the box flush to its bottom, so the
+/// leftover opens as one gap in the middle instead of empty bands above and
+/// below both rows. Returns `(header_y, box_y)`, each relative to the
+/// column's top edge (80 DIP of middle gap at the reference 176 DIP).
+pub fn call_idle_row_tops(content_h: f32) -> (f32, f32) {
+    (0.0, content_h - CALL_BOX_H)
+}
+
 /// Ringing dot of the incoming box (design 17 px) and its right inset.
 pub const CALL_DOT: f32 = 12.0;
 pub const CALL_DOT_INSET: f32 = 12.8;
@@ -1296,12 +1311,12 @@ mod tests {
         close(CALL_LEAD, 48.0);
         close(CALL_OUTPUT_W, 105.6);
         close(CALL_OUTPUT_H, 35.2);
-        close(CALL_OPEN_W, 111.2);
+        close(CALL_OPEN_W, 64.0);
         close(CALL_IDLE_GLYPH, 22.4);
         close(CALL_IDLE_TITLE, 14.4);
         close(CALL_IDLE_TEXT, 11.2);
         close(CALL_IDLE_TILE_A, 0.18);
-        close(CALL_IDLE_OPEN_W, 105.6);
+        close(CALL_IDLE_OPEN_W, 64.0);
         close(CALL_DOT, 12.0);
         close(CALL_DOT_INSET, 12.8);
         close(CALL_BTN_GAP, 8.0);
@@ -1334,6 +1349,25 @@ mod tests {
         assert_eq!(CALL_HOLD, rgb(0xFF, 0xB5, 0x47));
         assert_eq!(SHEET_BG, rgb(38, 38, 38));
         assert_eq!(SHEET_MS, 240);
+    }
+
+    /// v0.13.1 owner fix: the no-call card's two rows pin to the ends of the
+    /// content column — header flush top, box flush bottom — and the whole
+    /// leftover opens as one gap in the middle (80 DIP at the reference
+    /// size) instead of empty bands above and below both rows.
+    #[test]
+    fn call_idle_rows_pin_to_the_column_ends() {
+        let (header_y, box_y) = call_idle_row_tops(CALL_CONTENT_H);
+        close(header_y, 0.0);
+        close(box_y, CALL_CONTENT_H - CALL_BOX_H);
+        close(box_y, 128.0);
+        // The rows still fit; everything they leave over lands in the middle.
+        close(box_y - (header_y + CALL_HEADER_H), 80.0);
+        close(box_y + CALL_BOX_H, CALL_CONTENT_H);
+        // A shorter or taller column keeps the same pinning rule.
+        let (top, bottom) = call_idle_row_tops(200.0);
+        close(top, 0.0);
+        close(bottom, 200.0 - CALL_BOX_H);
     }
 
     /// Clipboard card uses the same content column as the shelf.

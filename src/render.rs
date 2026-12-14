@@ -198,6 +198,16 @@ impl HitMap {
 
 // --------------------------------------------------------------- painter
 
+/// One icon-only Open button of the call box (v0.13.1 owner): handset +
+/// Phone Link mark instead of the huge text label. Bundled so the helper
+/// stays inside the argument-count budget, like `CallButton`.
+struct CallOpen {
+    rect: RectD,
+    fill: Color,
+    hover: Color,
+    icon: Color,
+}
+
 /// One filled text button of the call controls row (spec §7): Decline,
 /// Answer, End or the launch button. Bundled so the helper stays inside the
 /// argument-count budget instead of growing one parameter per colour.
@@ -3787,9 +3797,10 @@ impl Painter {
 
     /// The `No active call` card (§7 v0.12): a `CALL_GREEN` 18 % header tile
     /// with the phone glyph over the state line, then one box holding the
-    /// app name and the green Open button. The two rows float as a block in
-    /// the 176 DIP column (the leftover splits above and below), so no dead
-    /// band opens up where the action row used to be.
+    /// app name and the green Open button. v0.13.1 (owner): the header is
+    /// pinned to the top of the 176 DIP column and the box to its bottom,
+    /// so the leftover opens as one gap in the middle rather than empty
+    /// bands above and below both rows.
     fn draw_call_idle(
         &mut self,
         rt: &ID2D1RenderTarget,
@@ -3801,15 +3812,14 @@ impl Painter {
     ) {
         let theme = input.theme;
         let accent = design::rail_accent(ActivityKind::Call);
-        let block = design::CALL_HEADER_H + design::CALL_ROW_GAP + design::CALL_BOX_H;
-        let top = content.y + (content.h - block) * 0.5;
-        let row1 = RectD::new(content.x, top, content.w, design::CALL_HEADER_H);
-        let row2 = RectD::new(
+        let (header_y, box_y) = design::call_idle_row_tops(content.h);
+        let row1 = RectD::new(
             content.x,
-            row1.bottom() + design::CALL_ROW_GAP,
+            content.y + header_y,
             content.w,
-            design::CALL_BOX_H,
+            design::CALL_HEADER_H,
         );
+        let row2 = RectD::new(content.x, content.y + box_y, content.w, design::CALL_BOX_H);
 
         // Header: tinted tile + phone glyph + the state line (the live
         // card's dim tile and right-aligned status word are not this one).
@@ -3890,7 +3900,8 @@ impl Painter {
         }
         // §7: green 16 % fill with green text, hover lifts the tint. High
         // contrast keeps the opaque theme fill so the button still reads as
-        // a button against any background.
+        // a button against any background. v0.13.1: icon-only — handset +
+        // Phone Link mark instead of the huge `Open <app>` label.
         let (fill, hover) = if theme.high_contrast {
             let base = theme.open_call_fill();
             (base, darken(base, 0.92))
@@ -3900,18 +3911,14 @@ impl Painter {
                 design::CALL_GREEN.with_alpha(0.24),
             )
         };
-        // `label` lives as long as this frame's format cache.
-        let label = format!("Open {}", c.app_name);
-        self.call_text_button(
+        self.call_open_button(
             rt,
             input,
-            CallButton {
-                element: Element::CallOpen,
+            CallOpen {
                 rect: control,
-                label: &label,
                 fill,
                 hover,
-                text: theme.open_call_text(accent),
+                icon: theme.open_call_text(accent),
             },
             alpha,
             hits,
@@ -4022,18 +4029,16 @@ impl Painter {
                         design::CALL_GREEN.with_alpha(0.24),
                     )
                 };
-                // `label` lives as long as this frame's format cache.
-                let label = format!("Open {}", c.app_name);
-                self.call_text_button(
+                // v0.13.1: icon-only — handset + Phone Link mark instead of
+                // the huge `Open <app>` label.
+                self.call_open_button(
                     rt,
                     input,
-                    CallButton {
-                        element: Element::CallOpen,
+                    CallOpen {
                         rect: control,
-                        label: &label,
                         fill,
                         hover,
-                        text: theme.open_call_text(accent),
+                        icon: theme.open_call_text(accent),
                     },
                     alpha,
                     hits,
@@ -4293,6 +4298,55 @@ impl Painter {
         );
         if alpha > 0.15 {
             hits.add(element, rect, design::R_SURFACE);
+        }
+    }
+
+    /// v0.13.1 owner: the Open button is icon-only — the handset followed by
+    /// the Phone Link mark — instead of the huge `Open <app>` text. Same
+    /// green tinted chip, hover lift and press darken as `call_text_button`,
+    /// same `Element::CallOpen` hit rect; the tooltip still names the action.
+    fn call_open_button(
+        &mut self,
+        rt: &ID2D1RenderTarget,
+        input: &RenderInput<'_>,
+        button: CallOpen,
+        alpha: f32,
+        hits: &mut HitMap,
+    ) {
+        let CallOpen {
+            rect,
+            fill,
+            hover,
+            icon,
+        } = button;
+        let pressed = input.pressed_amount(Element::CallOpen);
+        let draw = pressed_rect(rect, pressed);
+        let base = if pressed.is_some() {
+            darken(fill, 0.88)
+        } else if input.hovered(Element::CallOpen) {
+            hover
+        } else {
+            fill
+        };
+        self.fill_round(rt, draw, design::R_SURFACE, base.with_alpha(alpha));
+        let size = design::CALL_OPEN_ICON;
+        let total = size * 2.0 + design::CALL_OPEN_GAP;
+        let x = draw.center_x() - total * 0.5;
+        let y = draw.center_y() - size * 0.5;
+        let ink = icon.with_alpha(alpha);
+        self.icon_at(rt, IconId::Phone, x, y, size, ink, input.scale, 0.0);
+        self.icon_at(
+            rt,
+            IconId::PhoneLink,
+            x + size + design::CALL_OPEN_GAP,
+            y,
+            size,
+            ink,
+            input.scale,
+            0.0,
+        );
+        if alpha > 0.15 {
+            hits.add(Element::CallOpen, rect, design::R_SURFACE);
         }
     }
 
