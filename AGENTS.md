@@ -836,6 +836,17 @@
     `tools\tests\install-smoke.ps1` **10/10**, `tools\tests\ui-smoke.ps1` 13
     shots exit 0 — the button zoomed to `target\soak\ui\zoom-mark-dark.png` /
     `zoom-open-light.png` reads as the screen with the phone in front of it.
+  - **Released**: branch pushed, tag `v0.13.3` pushed at `50de900` (the plain
+    refspec is ambiguous with the same-named branch — push `refs/tags/v0.13.3`)
+    → workflow `release` run **49776643827** `success` (tag↔`Cargo.toml`,
+    tests, installer, hash, draft with 4 assets); the draft was hash- and
+    VERSIONINFO-verified (`target\verify-v0.13.3\`: setup hash = published
+    `.sha256` `9764234f…aa5b6c`, payload hash = `manifest.txt` `f9fc6fa1…8e381d`,
+    both `0.13.3`) and **published** by the owner on 2026-12-16 —
+    `releases/latest` resolves to v0.13.3 with all four assets, and
+    `releases/latest/download/manifest.txt` (the self-update URL) serves
+    `version=0.13.3` with a payload that answers HEAD 200 at the manifest size.
+    Unsigned, as before (SignPath still `[AFTER APPROVAL]`).
   - **Not re-run** (their inputs are untouched): `edge-smoke.ps1`,
     `convert-e2e.ps1`, `modify-flow.ps1`, `engine-failure.ps1`, the 60-minute
     soak. **Not tested**: a real Phone Link call — the caller fix is pinned by
