@@ -32,7 +32,7 @@
   `-Mode Converters` pack is gone. Releasing is `docs/release-process.md`; code signing is
   `docs/signing.md` (all steps still `[AFTER APPROVAL]`).
 
-## Status (updated 2026-12-15)
+## Status (updated 2026-12-16)
 - **Phase 1 COMPLETE** (commit a8f4744): empty anchored pill, `WS_CHILD` inside `Shell_TrayWnd`
   (no topmost/z-order fight), geometry only in anchor.rs. Rendering: D3D11 ->
   `CreateSwapChainForComposition` (premultiplied alpha) -> DComp visual on the pill HWND -> D2D
@@ -800,6 +800,47 @@
     only the silent abort path was exercised), a clean-VM install with no
     pre-existing pack entry, a genuinely offline machine, plus everything
     inherited from v0.9-v0.13.
+
+- **v0.13.3 call-card fixes COMPLETE on branch `v0.13.3`** (2026-12-16),
+  shipped as `0.13.3` (a `z` bump; the version lives only in `Cargo.toml`):
+  - **The Open button's second glyph is the real Phone Link mark** (owner:
+    the `->`-looking glyph had to go). `IconId::PhoneLink` was a phone outline
+    with Feather `link` scaled to 0.45 inside it; it is now the app's own icon
+    taken from the installed package
+    (`Microsoft.YourPhone_…\Assets\AppTiles\AppIcon.svg`), redrawn as outlines
+    because the source ships solid fills that would merge into one blob at
+    17.6 DIP in a single flat ink: a landscape screen whose bottom edge is
+    broken exactly where the portrait phone crosses it (the gaps end on the
+    phone's stroke, so the phone reads as the front object instead of two
+    overlapping boxes) and the phone protrudes below the screen as in the
+    source. The wide base bar is omitted as too fine at that size; the mark
+    stays one monochrome stroke like every other `IconId` glyph.
+    `phonelink_mark_is_a_screen_with_a_phone_in_front` pins the two subpaths,
+    the break-through and the 24 x 24 ink bounds (new test-only `bounds` /
+    `sub_bounds` helpers in `icons.rs`).
+  - **The call card can no longer show a window title as the caller** (owner
+    screenshot: card title and pill read *Non Client Input Sink Window* · 0:54).
+    Confirmed by a live UIA dump: every Phone Link window starts with
+    `ctrl=Pane "Non Client Input Sink Window" class=InputNonClientPointerSource`
+    as a direct child of the window, and the picker only skipped
+    `Window`/`Button`/`Image`/`Hyperlink`, so the first pane won.
+    `uiakit::caller_candidate` now gates both `caller_in_window` (source C) and
+    `caller_of` (sources A/B/D): an allow-list of `Text`/`Edit`/`ListItem`
+    plus `looks_like_window_title` (a name that is, or ends in, " window" is
+    rejected), so a title cannot get through even on a text node. Fixture in
+    `phonelink.rs` is the recorded live tree; `toast.rs` covers the same pane
+    in a toast.
+  - **Gates**: `cargo test` **371 passed / 0 failed / 2 ignored** (+5 tests),
+    `cargo clippy --all-targets -- -D warnings` 0, `cargo fmt --all --check` 0,
+    `tools\build.ps1 -Mode Installer` green (manifest gate, 3.91 MB),
+    `tools\tests\install-smoke.ps1` **10/10**, `tools\tests\ui-smoke.ps1` 13
+    shots exit 0 — the button zoomed to `target\soak\ui\zoom-mark-dark.png` /
+    `zoom-open-light.png` reads as the screen with the phone in front of it.
+  - **Not re-run** (their inputs are untouched): `edge-smoke.ps1`,
+    `convert-e2e.ps1`, `modify-flow.ps1`, `engine-failure.ps1`, the 60-minute
+    soak. **Not tested**: a real Phone Link call — the caller fix is pinned by
+    the recorded live UIA tree from the owner's screenshot, not by a call
+    placed from this machine (plus everything inherited from v0.9-v0.13.2).
 
 ## Version naming (x.y.z)
 

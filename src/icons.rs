@@ -55,12 +55,16 @@ pub fn spec(icon: IconId) -> IconSpec {
             filled: false,
             stroke: 1.8,
         },
-        // Phone Link mark (v0.13.1 owner): the phone outline with the chain
-        // link drawn inside its screen — the Feather `link` glyph scaled to
-        // 0.45 about the viewBox centre, so both hooks clear the outline's
-        // inner edge by ~0.4 units at stroke 1.6.
+        // Phone Link mark (v0.13.3): the app's own icon, taken from the
+        // installed package (`Microsoft.YourPhone_…\Assets\AppTiles\AppIcon.svg`)
+        // — a landscape screen with the portrait phone standing in front of it
+        // and breaking through the screen's bottom edge. The screen's outline
+        // stops exactly at the phone's stroke on both sides, so the phone
+        // reads as the front object instead of as two overlapping boxes. The
+        // source ships solid fills; at 17.6 DIP in one flat ink those would
+        // merge into a single blob, so the mark is drawn as outlines.
         IconId::PhoneLink => IconSpec {
-            path: "M8.5 1.5h7a2.5 2.5 0 0 1 2.5 2.5v16a2.5 2.5 0 0 1-2.5 2.5h-7a2.5 2.5 0 0 1-2.5-2.5V4a2.5 2.5 0 0 1 2.5-2.5zM11.1 12.45a2.25 2.25 0 0 0 3.393 0.243l1.35-1.35a2.25 2.25 0 0 0-3.1815-3.1815l-0.774 0.7695M12.9 11.55a2.25 2.25 0 0 0-3.393-0.243l-1.35 1.35a2.25 2.25 0 0 0 3.1815 3.1815l0.7695-0.7695",
+            path: "M6.9 16.6H4.1A1.3 1.3 0 0 1 2.8 15.3V4.1A1.3 1.3 0 0 1 4.1 2.8H19.9A1.3 1.3 0 0 1 21.2 4.1V15.3A1.3 1.3 0 0 1 19.9 16.6H17.1M9.1 6.9H14.9A1.4 1.4 0 0 1 16.3 8.3V19.8A1.4 1.4 0 0 1 14.9 21.2H9.1A1.4 1.4 0 0 1 7.7 19.8V8.3A1.4 1.4 0 0 1 9.1 6.9Z",
             filled: false,
             stroke: 1.6,
         },
@@ -916,6 +920,45 @@ fn build_subpaths(factory: &ID2D1Factory, subpaths: &[Subpath]) -> Result<ID2D1P
     Ok(geometry)
 }
 
+/// Ink bounds of a single subpath: every point the parser can reach.
+#[cfg(test)]
+fn sub_bounds(s: &Subpath) -> (f32, f32, f32, f32) {
+    let mut b = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    let mut add = |p: Vector2| {
+        b.0 = b.0.min(p.X);
+        b.1 = b.1.min(p.Y);
+        b.2 = b.2.max(p.X);
+        b.3 = b.3.max(p.Y);
+    };
+    add(s.start);
+    for seg in &s.segs {
+        match seg {
+            Seg::Line(p) => add(*p),
+            Seg::Cubic(a, c, p) => {
+                add(*a);
+                add(*c);
+                add(*p);
+            }
+        }
+    }
+    b
+}
+
+/// Ink bounds of a path (the outer edge of the geometry; the stroke adds
+/// half its width on top).
+#[cfg(test)]
+fn bounds(path: &str) -> (f32, f32, f32, f32) {
+    let mut b = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
+    for s in &parse(path) {
+        let (x0, y0, x1, y1) = sub_bounds(s);
+        b.0 = b.0.min(x0);
+        b.1 = b.1.min(y0);
+        b.2 = b.2.max(x1);
+        b.3 = b.3.max(y1);
+    }
+    b
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1040,35 +1083,49 @@ mod tests {
             }
         }
     }
+
+    /// The Phone Link mark is the app's own icon (v0.13.3): the screen with
+    /// the phone standing in front of it, breaking through the screen's
+    /// bottom edge. The screen's bottom edge is broken, not continuous —
+    /// otherwise the two outlines cross and the mark turns into mush at
+    /// 17.6 DIP.
+    #[test]
+    fn phonelink_mark_is_a_screen_with_a_phone_in_front() {
+        let spec = spec(IconId::PhoneLink);
+        let subs = parse(spec.path);
+        assert_eq!(subs.len(), 2, "screen outline and phone outline");
+        assert!(!subs[0].closed, "the screen's bottom edge is broken");
+        assert!(subs[1].closed, "the phone outline is one closed figure");
+
+        // The screen is the wide landscape box; the phone is the portrait
+        // box inside it that hangs below its bottom edge.
+        let screen = sub_bounds(&subs[0]);
+        let phone = sub_bounds(&subs[1]);
+        assert!(
+            phone.0 > screen.0 && phone.2 < screen.2,
+            "the phone must sit inside the screen: screen x {screen:?}, phone x {phone:?}"
+        );
+        assert!(
+            phone.3 > screen.3,
+            "the phone must break through the screen's bottom edge: \
+             screen y {screen:?}, phone y {phone:?}"
+        );
+
+        // Geometry plus half the stroke has to stay inside the 24 x 24 box
+        // the painter scales by `size / 24`, or the mark spills over the
+        // handset drawn beside it.
+        let (x0, y0, x1, y1) = bounds(spec.path);
+        let pad = spec.stroke * 0.5;
+        assert!(
+            x0 - pad >= 0.0 && y0 - pad >= 0.0 && x1 + pad <= 24.0 && y1 + pad <= 24.0,
+            "the mark escapes the viewBox: x {x0}..{x1} y {y0}..{y1} (+{pad} stroke)"
+        );
+    }
 }
 
 #[cfg(test)]
 mod app_glyph_bounds {
     use super::*;
-
-    fn bounds(path: &str) -> (f32, f32, f32, f32) {
-        let mut b = (f32::MAX, f32::MAX, f32::MIN, f32::MIN);
-        for s in &parse(path) {
-            let mut add = |p: Vector2| {
-                b.0 = b.0.min(p.X);
-                b.1 = b.1.min(p.Y);
-                b.2 = b.2.max(p.X);
-                b.3 = b.3.max(p.Y);
-            };
-            add(s.start);
-            for seg in &s.segs {
-                match seg {
-                    Seg::Line(p) => add(*p),
-                    Seg::Cubic(a, c, p) => {
-                        add(*a);
-                        add(*c);
-                        add(*p);
-                    }
-                }
-            }
-        }
-        b
-    }
 
     /// Arcs with the wrong centre sign mirror their bulge and can fling a
     /// glyph far outside its own viewBox.

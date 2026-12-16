@@ -183,17 +183,13 @@ pub fn classify_toast(nodes: &[DumpNode], app_names: &[String]) -> Option<ToastC
 
 /// The first text line that is not chrome: not a button, not the window
 /// title (which is the app name), not the app name, not a call phrase, not a
-/// clock, not a wall of text.
+/// clock, not a wall of text. Only a real text node can win
+/// ([`uiakit::caller_candidate`]) — a `Pane` carrying the window's own
+/// title must never reach the card.
 fn caller_of(nodes: &[DumpNode], app_names: &[String]) -> Option<String> {
     for node in nodes {
         let name = node.name.trim();
-        if name.is_empty()
-            || name.chars().count() > 60
-            || node.ctrl == "Button"
-            || node.ctrl == "Image"
-            || node.ctrl == "Hyperlink"
-            || node.ctrl == "Window"
-        {
+        if name.is_empty() || name.chars().count() > 60 || !uiakit::caller_candidate(node) {
             continue;
         }
         // "Calling..." and "Incoming call." are chrome too.
@@ -673,6 +669,39 @@ ctrl=Window "Phone Link" class=ApplicationFrameWindow pid=7777
                 caller: Some("Ada Lovelace".into())
             },
             "the mm:ss timer line must be skipped"
+        );
+    }
+
+    /// Windows puts a `Pane` named `Non Client Input Sink Window` first in
+    /// the Phone Link tree; it is a window title, never the caller (owner
+    /// report, v0.13.3).
+    #[test]
+    fn window_titles_are_never_the_caller() {
+        let with_pane = nodes(&[
+            ("Window", "Phone Link"),
+            ("Pane", "Non Client Input Sink Window"),
+            ("Text", "Incoming call"),
+            ("Text", "Ada Lovelace"),
+            ("Button", "Answer"),
+        ]);
+        assert_eq!(
+            classify_toast(&with_pane, &names(&["Phone Link"])),
+            Some(ToastCall::Incoming {
+                caller: Some("Ada Lovelace".into())
+            }),
+            "the title pane must be skipped"
+        );
+
+        // Even a title that arrives on a text node stays a title.
+        let with_title_text = nodes(&[
+            ("Window", "Phone Link"),
+            ("Text", "DDE Server Window"),
+            ("Text", "Incoming call"),
+            ("Button", "Answer"),
+        ]);
+        assert_eq!(
+            classify_toast(&with_title_text, &names(&["Phone Link"])),
+            Some(ToastCall::Incoming { caller: None })
         );
     }
 }

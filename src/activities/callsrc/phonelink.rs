@@ -152,17 +152,14 @@ pub fn is_timer(text: &str) -> bool {
 }
 
 /// First text line that is not chrome: not a button, not the window title,
-/// not the app name, not a timer, not a wall of text.
+/// not the app name, not a timer, not a wall of text. Only a real text node
+/// can win ([`uiakit::caller_candidate`]): the `Pane` Windows puts at the
+/// top of every Phone Link window carries the window's own title and used
+/// to be read as the caller ("Non Client Input Sink Window").
 fn caller_in_window(nodes: &[DumpNode], app_names: &[String]) -> Option<String> {
     for node in nodes {
         let name = node.name.trim();
-        if name.is_empty()
-            || name.chars().count() > 60
-            || node.ctrl == "Button"
-            || node.ctrl == "Image"
-            || node.ctrl == "Hyperlink"
-            || node.ctrl == "Window"
-        {
+        if name.is_empty() || name.chars().count() > 60 || !uiakit::caller_candidate(node) {
             continue;
         }
         let lower = name.trim_end_matches(['.', '!', '…']).trim().to_lowercase();
@@ -677,5 +674,57 @@ ctrl=Window "Phone Link" class=Windows.UI.Core.CoreWindow pid=9003
         )
         .expect("end button");
         assert_eq!(call, WindowCall::Active { caller: None });
+    }
+
+    /// Recorded from a live Phone Link window: Windows puts a `Pane` named
+    /// `Non Client Input Sink Window` (`class=InputNonClientPointerSource`)
+    /// first in the tree, ahead of every real element. It used to be read
+    /// as the caller, so the card and the pill both showed a window title.
+    #[test]
+    fn the_first_pane_is_never_the_caller() {
+        let call = classify_window(
+            &uiakit::parse_dump(
+                r#"
+ctrl=Window "Phone Link" class=WinUIDesktopWin32WindowClass pid=9004
+  ctrl=Pane "Non Client Input Sink Window" class=InputNonClientPointerSource pid=9004
+  ctrl=Pane "AppWindow Custom Title Bar" class=ReunionWindowingCaptionControls pid=9004
+  ctrl=Text "Phone Link" class=TextBlock pid=9004
+  ctrl=Text "Ada Lovelace" class=TextBlock pid=9004
+  ctrl=Text "0:54" class=TextBlock pid=9004
+  ctrl=Button "Mute" class=Button pid=9004
+  ctrl=Button "End call" class=Button pid=9004
+"#,
+            ),
+            &names(&["Phone Link"]),
+        )
+        .expect("in-call UI");
+        assert_eq!(
+            call,
+            WindowCall::Active {
+                caller: Some("Ada Lovelace".into())
+            },
+            "the window title pane must be skipped, the caller text must win"
+        );
+    }
+
+    /// With nothing but chrome in the tree the card says "no caller" rather
+    /// than quoting a window title.
+    #[test]
+    fn a_window_title_alone_reports_no_caller() {
+        let call = classify_window(
+            &nodes(&[
+                ("Window", "Phone Link"),
+                ("Pane", "Non Client Input Sink Window"),
+                ("Text", "DDE Server Window"),
+                ("Button", "End call"),
+            ]),
+            &names(&["Phone Link"]),
+        )
+        .expect("end button");
+        assert_eq!(
+            call,
+            WindowCall::Active { caller: None },
+            "a title on a text node is still a title"
+        );
     }
 }

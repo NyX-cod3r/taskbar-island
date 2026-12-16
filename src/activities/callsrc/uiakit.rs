@@ -103,6 +103,28 @@ pub fn control_type_name(id: i32) -> &'static str {
     }
 }
 
+/// Control types that can carry a caller's name: a text block, a text box
+/// or a list row. Everything else in the tree is structure or chrome — the
+/// window itself, the `Pane` nodes Windows puts at the top of every window
+/// (`Non Client Input Sink Window`, `AppWindow Custom Title Bar`), groups,
+/// buttons and images — and is never a person's name.
+const CALLER_CTRLS: &[&str] = &["Text", "Edit", "ListItem"];
+
+/// Whether `node` may be read as the caller of a call. Control type first,
+/// then the window-title guard: no caller is named like a window.
+pub fn caller_candidate(node: &DumpNode) -> bool {
+    CALLER_CTRLS.contains(&node.ctrl.as_str()) && !looks_like_window_title(&node.name)
+}
+
+/// A window/chrome title, the way Windows spells them. `Non Client Input
+/// Sink Window` is a `Pane` name in every Phone Link window; rejecting the
+/// shape as well as the control type keeps chrome out of the card even if a
+/// title ever arrives on a text node.
+pub fn looks_like_window_title(name: &str) -> bool {
+    let lower = name.trim().to_lowercase();
+    lower == "window" || lower.ends_with(" window")
+}
+
 /// Render the subtree as fixture-friendly lines:
 /// `ctrl=Button "Answer" class=Windows.UI.Core.CoreWindow pid=1234`.
 /// Truncated at [`DUMP_LIMIT`] elements.
@@ -377,6 +399,40 @@ mod tests {
         assert_eq!(control_type_name(UIA_TextControlTypeId.0), "Text");
         assert_eq!(control_type_name(UIA_WindowControlTypeId.0), "Window");
         assert_eq!(control_type_name(-1), "Other");
+    }
+
+    /// The caller picker must only ever accept a real text node, and never a
+    /// window title — the owner saw the card read "Non Client Input Sink
+    /// Window", which is the `Pane` name Windows puts first in every
+    /// Phone Link window.
+    #[test]
+    fn caller_candidates_are_text_nodes_and_never_window_titles() {
+        let node = |ctrl: &str, name: &str| DumpNode {
+            ctrl: ctrl.into(),
+            name: name.into(),
+        };
+        assert!(caller_candidate(&node("Text", "Ada Lovelace")));
+        assert!(caller_candidate(&node("Edit", "+91 98765 43210")));
+        assert!(caller_candidate(&node("ListItem", "Bo Chan")));
+
+        assert!(!caller_candidate(&node(
+            "Pane",
+            "Non Client Input Sink Window"
+        )));
+        assert!(!caller_candidate(&node(
+            "Pane",
+            "AppWindow Custom Title Bar"
+        )));
+        assert!(!caller_candidate(&node("Window", "Phone Link")));
+        assert!(!caller_candidate(&node("Button", "End call")));
+        assert!(!caller_candidate(&node("Group", "Calls")));
+        // A title that reaches a text node is still a title.
+        assert!(!caller_candidate(&node("Text", "DDE Server Window")));
+        assert!(!caller_candidate(&node("Text", "  window  ")));
+
+        assert!(looks_like_window_title("Non Client Input Sink Window"));
+        assert!(!looks_like_window_title("Ada Lovelace"));
+        assert!(!looks_like_window_title("Windowed mode is on"));
     }
 
     #[test]

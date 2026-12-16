@@ -1,15 +1,44 @@
 # Testing
 
 What is tested in this repository, what is skipped, and why. The current gate
-evidence was produced on branch `v0.13.2` on 2026-12-15 (the v0.13.1 gates ran
-on 2026-12-14, the v0.13.0 gates on
+evidence was produced on branch `v0.13.3` on 2026-12-16 (the v0.13.2 gates ran
+on 2026-12-15, the v0.13.1 gates on 2026-12-14, the v0.13.0 gates on
 2026-12-02/03, the v0.12.0 gates on 2026-11-28 with tag `v0.12.0`, the v0.11
 gates on 2026-11-19/22, the v0.10 gates on 2026-11-16 and the v0.9 gates on
 2026-11-15); the quoted v0.8.0 logs were rescued from the scratch logs at the
 workspace root before those were deleted by the v0.9 cleanup
 (`docs/cleanup-plan.md`).
 
-## Rust gates (current, v0.13.2)
+## Rust gates (current, v0.13.3)
+
+Branch `v0.13.3` — **two call-card fixes, no geometry or installer change**:
+the Open button's second glyph is now the Phone Link app's own mark
+(`IconId::PhoneLink`, derived from the installed package's `AppIcon.svg`), and
+the caller picker only accepts `Text` / `Edit` / `ListItem` nodes plus a
+window-title guard, so `Pane "Non Client Input Sink Window"` can never reach
+the card or the pill. Evidence from 2026-12-16:
+
+| Gate | Command | Result (2026-12-16) |
+| --- | --- | --- |
+| Unit/integration tests | `cargo test` | **371 passed, 0 failed, 2 ignored** (+5: `phonelink_mark_is_a_screen_with_a_phone_in_front`, `caller_candidates_are_text_nodes_and_never_window_titles`, `the_first_pane_is_never_the_caller`, `a_window_title_alone_reports_no_caller`, `window_titles_are_never_the_caller`) |
+| Clippy | `cargo clippy --all-targets -- -D warnings` | Clean, no diagnostics |
+| Format | `cargo fmt --all` (then `--check`) | Clean, no diffs |
+| Release build | `tools\build.ps1 -Mode Installer` | Green, manifest gate passed, `dist\TaskbarIsland-Setup.exe` = **3.91 MB** (4,098,037 B) for 0.13.3 |
+| Installer gate | `powershell -File tools\tests\install-smoke.ps1` | **10 checked, 0 failed** — stop → install → engines → logs → exe/version → byte-match against `target\release` → launch → pill/tray windows → single-instance (needs network: it wipes `{app}\engines` first) |
+| Card UI screenshots | `powershell -File tools\tests\ui-smoke.ps1` | exit 0 — 13 PNGs + `pins.log` (61 notches, final pin `None`, theme restored) in `target\soak\ui\`; the call card's Open button was zoomed to `target\soak\ui\zoom-mark-dark.png` / `zoom-open-light.png` and reads as the screen with the phone in front of it, breaking the screen's bottom edge |
+| Recipe schema | `build.rs` → `check_recipes()` before windres | every `assets/recipes/*.json` validated at build time |
+| Ignored tests | as below | run by hand |
+
+**Not re-run for 0.13.3** (their inputs did not change: `anchor.rs`, the embed
+path, the installer script and the engine flow are untouched): `edge-smoke.ps1`,
+`convert-e2e.ps1`, `modify-flow.ps1`, `engine-failure.ps1`, the 60-minute soak,
+and the DPI matrix. Everything under "Not tested" below still stands, including
+**a real Phone Link call** — the caller-name fix is proven against a recorded
+live UIA tree (the `Pane "Non Client Input Sink Window"` fixture comes from the
+owner's screenshot of an actual call), not against a call placed from this
+machine.
+
+## Rust gates (v0.13.2)
 
 Branch `v0.13.2` — **one installer**: the conversion engines are components of
 `TaskbarIsland-Setup.exe` and Setup downloads only the ticked ones from the

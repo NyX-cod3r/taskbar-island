@@ -4,6 +4,28 @@ All notable changes to TaskbarIsland are recorded here. The format follows
 Keep a Changelog; versions follow the owner's x.y.z scheme (the app stays on
 0.x until the owner approves 1.0.0).
 
+## 0.13.3 (2026-12-16)
+
+### Fixed
+
+- **The Open button shows the real Phone Link mark instead of an arrow-like
+  glyph.** `IconId::PhoneLink` used to be a phone outline with a scaled Feather
+  `link` inside it, which read as `->` at 17.6 DIP. It is now the app's own
+  icon from the installed package
+  (`Microsoft.YourPhone_…\Assets\AppTiles\AppIcon.svg`): the landscape screen
+  with the portrait phone in front of it, breaking through the screen's bottom
+  edge. The screen's outline is broken where the phone crosses it, so the phone
+  reads as the front object; the mark stays a single-colour stroke because the
+  button draws one flat ink.
+- **The call card can no longer show a window title as the caller.** The card
+  read *Non Client Input Sink Window* during a real call: that name is the
+  `Pane` node Windows puts at the top of every Phone Link window
+  (`class=InputNonClientPointerSource`), and the caller picker only skipped
+  `Window` nodes, so the first pane won. Sources A/B/D (`caller_of`) and source
+  C (`caller_in_window`) now accept only `Text` / `Edit` / `ListItem` nodes and
+  additionally reject any name that ends in `Window`, so chrome can never reach
+  the card title or the pill.
+
 ## 0.13.2 (2026-12-15)
 
 ### Changed
