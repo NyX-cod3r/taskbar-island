@@ -68,6 +68,15 @@ pub fn spec(icon: IconId) -> IconSpec {
             filled: false,
             stroke: 1.6,
         },
+        // Right arrow (v0.13.3 owner): the middle glyph of the Open button —
+        // handset → Phone Link mark. Shaft plus chevron head, round caps like
+        // the handset beside it, deliberately narrower than the two marks it
+        // sits between so the pair still reads as the subject.
+        IconId::Arrow => IconSpec {
+            path: "M4.5 12h13M13 6.5l5.5 5.5-5.5 5.5",
+            filled: false,
+            stroke: 2.0,
+        },
         IconId::Folder => IconSpec {
             path: "M3.5 7a2 2 0 0 1 2-2H10l2 2.5h6.5a2 2 0 0 1 2 2V17a2 2 0 0 1-2 2h-13a2 2 0 0 1-2-2z",
             filled: false,
@@ -982,6 +991,7 @@ mod tests {
         for icon in [
             IconId::Music,
             IconId::Phone,
+            IconId::Arrow,
             IconId::Folder,
             IconId::Clock,
             IconId::Speaker,

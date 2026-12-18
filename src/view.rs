@@ -22,6 +22,9 @@ pub enum IconId {
     /// interlocked links inside its screen — the idle/Ended box's Open
     /// button pairs it with the [`Phone`](IconId::Phone) handset.
     PhoneLink,
+    /// Right arrow (v0.13.3 owner): the Open button's middle glyph —
+    /// handset → Phone Link mark.
+    Arrow,
     Folder,
     Clock,
     Speaker,

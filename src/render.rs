@@ -4305,6 +4305,8 @@ impl Painter {
     /// the Phone Link mark — instead of the huge `Open <app>` text. Same
     /// green tinted chip, hover lift and press darken as `call_text_button`,
     /// same `Element::CallOpen` hit rect; the tooltip still names the action.
+    /// v0.13.3 owner: an arrow goes between the two marks (handset → Phone
+    /// Link), so the row is three glyphs wide and the chip grew with it.
     fn call_open_button(
         &mut self,
         rt: &ID2D1RenderTarget,
@@ -4330,15 +4332,17 @@ impl Painter {
         };
         self.fill_round(rt, draw, design::R_SURFACE, base.with_alpha(alpha));
         let size = design::CALL_OPEN_ICON;
-        let total = size * 2.0 + design::CALL_OPEN_GAP;
+        let total = size * 3.0 + design::CALL_OPEN_GAP * 2.0;
         let x = draw.center_x() - total * 0.5;
         let y = draw.center_y() - size * 0.5;
         let ink = icon.with_alpha(alpha);
+        let step = size + design::CALL_OPEN_GAP;
         self.icon_at(rt, IconId::Phone, x, y, size, ink, input.scale, 0.0);
+        self.icon_at(rt, IconId::Arrow, x + step, y, size, ink, input.scale, 0.0);
         self.icon_at(
             rt,
             IconId::PhoneLink,
-            x + size + design::CALL_OPEN_GAP,
+            x + step * 2.0,
             y,
             size,
             ink,

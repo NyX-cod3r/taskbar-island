@@ -264,12 +264,14 @@ pub const CALL_OUTPUT_W: f32 = 105.6;
 pub const CALL_OUTPUT_H: f32 = 35.2;
 /// Green "Open Phone Link" button of the no-call box — icon-only since the
 /// v0.13.1 owner swap: handset + Phone Link mark side by side (design 80 x 44).
+/// The v0.13.3 owner put an arrow between them: handset → Phone Link mark.
 pub const CALL_OPEN_ICON: f32 = 17.6;
-/// Gap between the two glyphs inside that button (design 8 px).
+/// Gap between the glyphs inside that button (design 8 px).
 pub const CALL_OPEN_GAP: f32 = 6.4;
-/// Side padding around the glyph pair (design 14 px).
+/// Side padding around the glyph row (design 14 px).
 pub const CALL_OPEN_PAD: f32 = 11.2;
-pub const CALL_OPEN_W: f32 = CALL_OPEN_PAD * 2.0 + CALL_OPEN_ICON * 2.0 + CALL_OPEN_GAP;
+/// Three glyphs now (handset, arrow, mark): pad x2 + icon x3 + gap x2 = 88.
+pub const CALL_OPEN_W: f32 = CALL_OPEN_PAD * 2.0 + CALL_OPEN_ICON * 3.0 + CALL_OPEN_GAP * 2.0;
 // ------------------------------------------------ §7 idle card (v0.12.0)
 // With no call the card drops the action row entirely — dimmed Hold/End/Mute
 // only promised controls that do not exist — so the header and the box share
@@ -284,7 +286,8 @@ pub const LINE_CALL_IDLE: f32 = 18.0;
 pub const CALL_IDLE_TEXT: f32 = 11.2;
 /// Idle header tile tint: `CALL_GREEN` at 18 %.
 pub const CALL_IDLE_TILE_A: f32 = 0.18;
-/// Idle Open button — the same icon pair as the box button (v0.13.1).
+/// Idle Open button — the same icon row as the box button (v0.13.3: three
+/// glyphs, handset → arrow → mark).
 pub const CALL_IDLE_OPEN_W: f32 = CALL_OPEN_W;
 /// §7 idle card row tops (v0.13.1 owner fix): the header is pinned flush
 /// to the top of the content column and the box flush to its bottom, so the
@@ -1311,12 +1314,12 @@ mod tests {
         close(CALL_LEAD, 48.0);
         close(CALL_OUTPUT_W, 105.6);
         close(CALL_OUTPUT_H, 35.2);
-        close(CALL_OPEN_W, 64.0);
+        close(CALL_OPEN_W, 88.0);
         close(CALL_IDLE_GLYPH, 22.4);
         close(CALL_IDLE_TITLE, 14.4);
         close(CALL_IDLE_TEXT, 11.2);
         close(CALL_IDLE_TILE_A, 0.18);
-        close(CALL_IDLE_OPEN_W, 64.0);
+        close(CALL_IDLE_OPEN_W, 88.0);
         close(CALL_DOT, 12.0);
         close(CALL_DOT_INSET, 12.8);
         close(CALL_BTN_GAP, 8.0);

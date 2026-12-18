@@ -32,7 +32,7 @@
   `-Mode Converters` pack is gone. Releasing is `docs/release-process.md`; code signing is
   `docs/signing.md` (all steps still `[AFTER APPROVAL]`).
 
-## Status (updated 2026-12-16)
+## Status (updated 2026-12-19)
 - **Phase 1 COMPLETE** (commit a8f4744): empty anchored pill, `WS_CHILD` inside `Shell_TrayWnd`
   (no topmost/z-order fight), geometry only in anchor.rs. Rendering: D3D11 ->
   `CreateSwapChainForComposition` (premultiplied alpha) -> DComp visual on the pill HWND -> D2D
@@ -852,6 +852,29 @@
     soak. **Not tested**: a real Phone Link call — the caller fix is pinned by
     the recorded live UIA tree from the owner's screenshot, not by a call
     placed from this machine (plus everything inherited from v0.9-v0.13.2).
+
+- **v0.13.4 the Open button's arrow COMPLETE on branch `v0.13.4`**
+  (2026-12-19), shipped as `0.13.4` (a `z` bump; the version lives only in
+  `Cargo.toml`):
+  - **Owner: "where the hell is that arrow in between i asked for? ->"** — the
+    button had never had one (git history: handset + `IconId::PhoneLink` only,
+    and the `->`-looking thing was the old link glyph inside the phone outline
+    that 0.13.3 replaced). The chip now reads **handset → Phone Link mark**:
+    new `IconId::Arrow` (`M4.5 12h13M13 6.5l5.5 5.5-5.5 5.5`, stroke 2.0,
+    round caps like the handset) drawn between the two marks in
+    `call_open_button`.
+  - **The chip grew with it**: `CALL_OPEN_W = pad×2 + icon×3 + gap×2` = **88**
+    DIP (was 64), `CALL_IDLE_OPEN_W` follows, and the design test pins both.
+    The 88 DIP chip still fits the box row (`CALL_OPEN_W < content.w`).
+  - **Gates**: `cargo test` **371 passed / 0 failed / 2 ignored**, clippy
+    `-D warnings` 0, fmt 0, `tools\build.ps1 -Mode Installer` green
+    (manifest gate, 3.91 MB, `VERSIONINFO 0.13.4`),
+    `tools\tests\install-smoke.ps1` **10/10**, `tools\tests\ui-smoke.ps1` 13
+    shots exit 0 — zoomed to `target\soak\ui\zoom-open-arrow-0134.png`.
+  - **Not re-run** (the delta is one glyph row): `edge-smoke.ps1`,
+    `convert-e2e.ps1`, `modify-flow.ps1`, `engine-failure.ps1`, soak, DPI
+    matrix. **Not tested**: a real Phone Link call (inherits everything from
+    v0.9-v0.13.3).
 
 ## Version naming (x.y.z)
 
