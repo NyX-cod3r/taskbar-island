@@ -22,7 +22,70 @@ Verified on this PC: branch, worktree path, main checkout untouched.
 Next: 5.2 plumbing (feature flag, pipe worker, host launcher, ActivityKind::Assistant,
 cfg rail geometry, state.rs priority + tests, fake engine).
 
-## 5.2 Plumbing (pending)
+## 5.2 Plumbing (done)
+
+Two commits on `feature/assistant`:
+
+1. `dee7486 feat(assistant): sixth rail button and pill priority behind the assistant feature`
+   - `assistant = []` cargo feature (later extended, see below), `IconId::RailAssistant`
+     (circle + wave, violet #B69CFF), 26 DIP buttons / 4 DIP gaps / 8 DIP inset so six
+     fit the fixed card while `RAIL_HIT` stays 28.8 DIP and hits never overlap,
+     `rank()` Assistant = 3 (Call 1, TimerFinishing 2, **Assistant 3**, Music 4,
+     Timer 5, Shelf 6, Clipboard 7), `PillState::Assistant` at rank 2 with the
+     ClipboardPop/Music/Idle renumber, `Enabled::allows` Assistant -> true, and the
+     two rail-fit tests (five tiles unchanged behind the flag, six with it).
+2. This commit: the pipe client (`src/activities/assistant.rs`) + `window.rs` wiring.
+   - `Assistant::start(hwnd)` spawns one connect thread; the UI thread only ever
+     `drain()`s a channel from the `WM_APP_ASSISTANT` (= `WM_APP + 56`) handler.
+   - **Lazy connect**: the first assistant rail click (`activate_rail`) creates the
+     connection; the engine is never started by launching the island. After
+     "engine not found" / "disconnected" the field is cleared, so the next click
+     retries.
+   - `connect()` tries the pipe first (an engine may already be up), then launches
+     the host (`Assistant.Host.exe`, `--parent-pid <island pid>`, `CREATE_NO_WINDOW`),
+     then retries every second. No host path anywhere -> immediate `EngineNotFound`.
+   - Handshake: read the engine's `ready` **before** the first write, then send
+     `hello`; only after that does the writer thread start.
+   - **Two threads per connection** (reader blocking in `ReadFile`, writer draining a
+     second mpsc) because one thread cannot wait on both; the `HANDLE` + its two
+     completion events live in an `Arc<Pipe>` closed by whichever thread finishes
+     last.
+   - **Overlapped I/O** (`FILE_FLAG_OVERLAPPED`, one manual-reset event per
+     direction): a *synchronous* handle serializes `ReadFile` and `WriteFile`, which
+     deadlocks a reader/writer pair - measured, and pinned by
+     `synchronous_pipe_io_serializes_read_and_write`. See decisions.
+   - Every engine -> client message parses (`ready`, `state`, `say`, `done`, `error`,
+     `choose`, `confirm.request`, `history`); unknown types, bad JSON and over-long
+     lines are dropped, never fatal. Island -> engine lines carry the contract's
+     field names (`type` first, then `v`), including the card's `submit`/`undo`/
+     `history.*`/`settings.set` built in 5.5.
+   - Fake engine in `#[cfg(test)]`: a real `CreateNamedPipeW` server on
+     `\\.\pipe\DynamicAssistant.test.<pid>.<n>` that greps, records the handshake
+     and the `submit`, and reports one pill state - so the full client (connect ->
+     greet -> read -> write -> disconnect) runs in the suite.
+   - `json.rs` gained a compact single-line writer (`to_string` / `write_compact`):
+     the pretty writer emits newlines, and the contract wants one message per line.
+   - `Cargo.toml`: `assistant = ["windows/Win32_System_IO",
+     "windows/Win32_System_Pipes"]` - `ReadFile`/`WriteFile` name `OVERLAPPED` and
+     the test server creates a named pipe. Gated by the feature, so the default
+     build gains no Windows API surface; neither is networking (the offline audit's
+     denied list is untouched).
+
+Gates (all run in this worktree with the WinLibs `mingw64\bin` PATH prefix that
+`tools/build.ps1` uses):
+
+- `cargo test` **371 passed / 0 failed / 2 ignored** (3 runs green; one run hit the
+  pre-existing `STATUS_ACCESS_VIOLATION` flake documented in AGENTS.md for the
+  default build, which compiles no assistant code).
+- `cargo test --features assistant` **378 passed / 0 failed / 2 ignored**.
+- `cargo clippy --all-targets -- -D warnings` clean in **both** configs.
+- `cargo fmt --all --check` clean.
+- Offline audit: `offline::tests` **3/3** (no network crate, no networking feature,
+  no denied string anywhere in `src` including comments).
+
+Verified on this PC: the compile/test/clippy/fmt/audit gates above.
+Not run here: the island launched with the feature (rail screenshot, live pipe to
+the real `Assistant.Host.exe`, idle CPU/RAM) - that is 5.4/5.6 work.
 
 ## 5.3 Typed input — DECISION GATE (pending)
 

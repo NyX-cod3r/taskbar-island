@@ -23,17 +23,56 @@ Proposed AGENTS.md clarifications also go here (never edit AGENTS.md directly).
   *Proposed AGENTS.md wording (not applied):* "A local named pipe to a process on the
   same machine under the current user is not a network call; it uses CreateFileW on a
   `\\.\pipe\` name, never sockets or WinHTTP."
+- **Rail geometry (5.1/5.2):** six buttons did not fit as drawn (204.8 DIP against
+  184 available), so the feature build re-pitches the stack to 26 DIP buttons, 4 DIP
+  gaps, 8 DIP inset (pitch 30, six end at 184). The hit target stays `RAIL_HIT` =
+  28.8 DIP and, because 28.8 <= 30, hits never overlap. Unit-tested
+  (`rail_fits_six_tiles_with_the_assistant`); the five-button default is untouched.
+  Before/after screenshots still owed (5.4/5.6).
+- **Priority (5.2):** `rank()` Assistant = 3; `PillState::Assistant` sits at rank 2
+  with TimerAlert -> 3, ClipboardPop -> 4, Music -> 5, Idle -> 6. The assistant
+  releases the pill at idle and always loses to an incoming call.
+- **Two threads per connection (5.2):** one thread cannot block in `ReadFile` and in
+  `recv()` at the same time without polling, so the reader owns the pipe reads and
+  posts `WM_APP_ASSISTANT` (= `WM_APP + 56`, verified free), while a writer thread
+  drains a second mpsc. The `HANDLE` (plus its two completion events) sits in an
+  `Arc<Pipe>` closed by whichever thread finishes last - never under a blocking call,
+  so no `CancelIoEx` is needed: a writer failure means the server is gone, and the
+  reader then unblocks with a broken pipe.
+- **Overlapped I/O, not synchronous (5.2):** measured on this PC, a synchronous
+  (non-`FILE_FLAG_OVERLAPPED`) named-pipe handle **serializes** `ReadFile` and
+  `WriteFile` - a writer cannot get a 5-byte line out while a reader is pending, so
+  the reader/writer pair deadlocks (the engine waits for our line, we wait for the
+  engine's). The client therefore opens with `FILE_FLAG_OVERLAPPED` and keeps one
+  manual-reset event per direction, which only its own thread waits on. Pinned by the
+  test `synchronous_pipe_io_serializes_read_and_write`.
+- **Lazy connect (5.2):** the engine starts on the **first assistant rail click**,
+  never at island startup, so idle CPU/RAM stay exactly as measured today. A failed
+  attempt clears the connection, which is what makes the "engine not found" state's
+  retry a plain click.
+- **Host resolution (5.2):** `assistantHost` in `settings.json` (repo camelCase
+  convention) -> `TASKBAR_ISLAND_ASSISTANT_HOST` -> `Assistant.Host.exe` beside the
+  island exe (the contract's host name, `docs/ipc-contract.md` §Host). The host is
+  launched with `--parent-pid <island pid>` and `CREATE_NO_WINDOW`; a second instance
+  exiting 2 ("already running") is fine, because the engine we wanted is then up.
+  No host path anywhere -> immediate `EngineNotFound`, no wasted backoff.
+- **`json.rs` extended (5.2):** added a compact single-line writer (`to_string` /
+  `write_compact`). The existing pretty writer emits newlines and the contract wants
+  exactly one JSON object per line, so this is an extension of the repo's own JSON
+  code, not a new crate.
+- **`Cargo.toml` (5.2):** `assistant = ["windows/Win32_System_IO",
+  "windows/Win32_System_Pipes"]` - `ReadFile`/`WriteFile` take an `OVERLAPPED`
+  pointer and the test-only fake engine serves a named pipe. Both are gated behind
+  the feature, so the default build's Windows API surface is unchanged, and neither
+  is on the offline audit's denied list.
 
 ## Pending
 
-- **Rail geometry for the sixth button** (5.2, from the brief's finding 1): pending
-  before/after screenshots — gate the user if the screenshot looks wrong.
-- **Priority rule** (5.2): user-started assistant interaction (listening/thinking/
-  working/done) outranks music and timer but NOT an incoming call; releases the pill
-  at idle. Unit tests to be written with the feature on.
 - **Typed input** (5.3): options A/B/C comparison in `docs/assistant-input-options.md`;
   brief suggests A (low-level hook + self-drawn caret, IME not supported). GATE — user
   must answer before the text field is built.
 - **Rim light** (5.4): Direct2D has no conic gradient; plan is a rotating gradient
   brush on a stroked rounded rectangle. If it looks cheap, drop it and keep only the
   icon wave. Record the final choice and screenshot here after 5.4.
+- **Rail before/after screenshots** (5.1 finding): owed with the feature build running
+  from the worktree; gate the user if the geometry looks wrong.
