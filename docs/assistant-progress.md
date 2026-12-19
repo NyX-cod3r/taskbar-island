@@ -87,7 +87,14 @@ Verified on this PC: the compile/test/clippy/fmt/audit gates above.
 Not run here: the island launched with the feature (rail screenshot, live pipe to
 the real `Assistant.Host.exe`, idle CPU/RAM) - that is 5.4/5.6 work.
 
-## 5.3 Typed input — DECISION GATE (pending)
+## 5.3 Typed input — DECISION GATE (waiting for the owner)
+
+Options A/B/C written up in `docs/assistant-input-options.md`; recommendation is
+**A** — extend the already-shipped scoped `WH_KEYBOARD_LL` hook (consume keys only
+while the input row is armed), `ToUnicodeEx` + `GetKeyboardState` for the text,
+self-drawn caret, no IME, keys never logged or stored outside the field's buffer.
+A keeps the flyout `WS_EX_NOACTIVATE`, so focus/z-order/auto-close stay untouched.
+Gated: no input code is written until the owner answers.
 
 ## 5.4 Pill states (pending)
 
