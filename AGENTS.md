@@ -887,6 +887,38 @@
     matrix. **Not tested**: a real Phone Link call (inherits everything from
     v0.9-v0.13.3).
 
+- **v0.13.5 the Open button merges with its box COMPLETE on branch `v0.13.5`**
+  (2026-12-20), shipped as `0.13.5` (a `z` bump; the version lives only in
+  `Cargo.toml`):
+  - **Owner: "merge the button with its parent box … the button is the red box
+    while the existing box is the white box", then "buttons corner is not
+    rounded inside the box make the button have rounded corner for inner
+    corners as well".** The Open block in the call card's `Phone Link` box now
+    sits flush against the box's right edge and is as tall as the box (the
+    10 DIP gap around the old chip is gone), every corner on `R_CONTROL` —
+    outer corners follow the box's edge, inner corners round against the
+    wording — and pressing darkens the fill instead of shrinking the block
+    away from the box's edge. Both the idle box and the `None`/`Ended` box
+    draw it (`call_open_button`); the live-call Output chip is untouched.
+  - **One fill, no seam**: the tint is translucent (green 16 %), so the block
+    is a single `fill_round`. An intermediate version squared the inner
+    corners with a second rectangle on top of the rounded fill, which
+    composited the tint twice and left a lighter strip down the seam — the
+    owner caught it, and the final shape rounds all four corners in one pass.
+  - **Gates**: `cargo test` **371 passed / 0 failed / 2 ignored** (one run hit
+    the known flaky `STATUS_ACCESS_VIOLATION`; the immediate re-run was green),
+    clippy `-D warnings` 0, fmt 0, `tools\build.ps1 -Mode Installer` green
+    (manifest gate, **3.91 MB** = 4,098,042 B, `VERSIONINFO 0.13.5` on setup
+    and payload), `tools\tests\install-smoke.ps1` **10/10**,
+    `tools\tests\ui-smoke.ps1` 13 shots exit 0 — the button zoomed to
+    `target\soak\ui\zoom-merged-0135.png` / `zoom-merged-0135-light.png`, and
+    probes across the seam (x 475..490, y 266..322) are one uniform colour in
+    both tones.
+  - **Not run** (one button's fill — no geometry, installer or Convert
+    change): `edge-smoke.ps1`, `convert-e2e.ps1`, `modify-flow.ps1`,
+    `engine-failure.ps1`, the 60-minute soak, the DPI matrix. **Not tested**:
+    a real Phone Link call (inherits everything from v0.9-v0.13.4).
+
 ## Version naming (x.y.z)
 
 Current version: `0.11.0` → `x = 0`, `y = 11`, `z = 0`.

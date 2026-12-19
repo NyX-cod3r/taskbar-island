@@ -1,7 +1,8 @@
 # Testing
 
 What is tested in this repository, what is skipped, and why. The current gate
-evidence was produced on branch `v0.13.4` on 2026-12-19 (the v0.13.3 gates ran
+evidence was produced on branch `v0.13.5` on 2026-12-20 (the v0.13.4 gates ran
+on 2026-12-19, the v0.13.3 gates ran
 on 2026-12-16, the v0.13.2 gates on 2026-12-15, the v0.13.1 gates on 2026-12-14,
 the v0.13.0 gates on
 2026-12-02/03, the v0.12.0 gates on 2026-11-28 with tag `v0.12.0`, the v0.11
@@ -10,7 +11,33 @@ gates on 2026-11-19/22, the v0.10 gates on 2026-11-16 and the v0.9 gates on
 workspace root before those were deleted by the v0.9 cleanup
 (`docs/cleanup-plan.md`).
 
-## Rust gates (current, v0.13.4)
+## Rust gates (current, v0.13.5)
+
+Branch `v0.13.5` — **one owner tweak**: the call card's Open button merges with
+its parent box (flush to the box's right edge, full box height, every corner on
+the box's radius — inner corners included) instead of floating inside it as a
+chip with a 10 DIP gap. The tint is translucent (green 16 %), so the block is
+one rounded fill: a squaring rectangle on top of a rounded fill composited it
+twice and left a lighter strip down the seam. Evidence from
+2026-12-20:
+
+| Gate | Command | Result (2026-12-20) |
+| --- | --- | --- |
+| Unit/integration tests | `cargo test` | **371 passed, 0 failed, 2 ignored** — one run died with the known flaky `STATUS_ACCESS_VIOLATION` (see the v0.12.0 entry); the immediate re-run was green |
+| Clippy | `cargo clippy --all-targets -- -D warnings` | Clean, no diagnostics |
+| Format | `cargo fmt --all` (then `--check`) | Clean, no diffs |
+| Release build | `tools\build.ps1 -Mode Installer` | Green, manifest gate passed, `dist\TaskbarIsland-Setup.exe` = **3.91 MB** (4,098,042 B), `VERSIONINFO 0.13.5` on the setup and on `target\release\taskbar-island.exe` |
+| Installer gate | `powershell -File tools\tests\install-smoke.ps1` | **10 checked, 0 failed** (needs network: it wipes `{app}\engines` first) |
+| Card UI screenshots | `powershell -File tools\tests\ui-smoke.ps1` | exit 0 — 13 PNGs in `target\soak\ui\`; the merged button zoomed to `target\soak\ui\zoom-merged-0135.png` / `zoom-merged-0135-light.png` — flush to the box's right edge, full box height, rounded on all four corners — and probes across the seam (x 475..490, y 266..322) are one uniform colour in both tones: no lighter strip |
+| Recipe schema | `build.rs` → `check_recipes()` before windres | every `assets/recipes/*.json` validated at build time |
+| Ignored tests | as below | run by hand |
+
+**Not run for 0.13.5** (one button's fill inside the call card — no geometry,
+installer, engine or Convert change): `edge-smoke.ps1`, `convert-e2e.ps1`,
+`modify-flow.ps1`, `engine-failure.ps1`, the 60-minute soak, the DPI matrix.
+Everything under "Not tested" below still stands.
+
+## Rust gates (v0.13.4)
 
 Branch `v0.13.4` — **one owner tweak**: the call card's Open button gained the
 arrow it was asked for, so the chip now reads handset → Phone Link mark

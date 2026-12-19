@@ -4,6 +4,20 @@ All notable changes to TaskbarIsland are recorded here. The format follows
 Keep a Changelog; versions follow the owner's x.y.z scheme (the app stays on
 0.x until the owner approves 1.0.0).
 
+## 0.13.5 (2026-12-20)
+
+### Fixed
+
+- **The call card's Open button is a section of its box now, not a chip
+  floating inside it** (owner). The block sits flush against the box's right
+  edge and is as tall as the box, with every corner on the box's radius — the
+  outer ones follow the box's edge, the inner ones sit against the `Phone Link`
+  wording — and the 10 DIP gap around the old chip is gone; pressing it
+  darkens the fill instead of shrinking it away from the box's edge. The tint
+  is translucent (green 16 %), so the shape is one rounded fill: a squaring
+  pass on top would composite the tint twice and leave a lighter strip down
+  the seam.
+
 ## 0.13.4 (2026-12-19)
 
 ### Added

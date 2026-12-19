@@ -3871,11 +3871,14 @@ impl Painter {
             design::R_CONTROL,
             theme.card_button().with_alpha(alpha),
         );
+        // Owner: the Open block merges with the box — flush to its right
+        // edge and as tall as it — instead of floating as a chip with a
+        // 10 DIP gap around it.
         let control = RectD::new(
-            row2.right() - 10.0 - design::CALL_IDLE_OPEN_W,
-            row2.y + (row2.h - design::CALL_OUTPUT_H) * 0.5,
+            row2.right() - design::CALL_IDLE_OPEN_W,
+            row2.y,
             design::CALL_IDLE_OPEN_W,
-            design::CALL_OUTPUT_H,
+            row2.h,
         );
         let line1 = c.box_line1();
         if !line1.is_empty() {
@@ -3997,18 +4000,23 @@ impl Painter {
         };
 
         // Right-side control of this phase: the Output chip on a live call,
-        // the green Open button with no call, nothing while ringing.
+        // the green Open block with no call (merged into the box: flush to
+        // its right edge, full box height), nothing while ringing.
         let control_w = match c.phase {
             CallPhase::Dialing | CallPhase::Active => design::CALL_OUTPUT_W,
             CallPhase::None | CallPhase::Ended => design::CALL_OPEN_W,
             CallPhase::Incoming => 0.0,
         };
-        let control = RectD::new(
-            row.right() - 10.0 - control_w,
-            row.y + (row.h - design::CALL_OUTPUT_H) * 0.5,
-            control_w,
-            design::CALL_OUTPUT_H,
-        );
+        let control = if matches!(c.phase, CallPhase::None | CallPhase::Ended) {
+            RectD::new(row.right() - control_w, row.y, control_w, row.h)
+        } else {
+            RectD::new(
+                row.right() - 10.0 - control_w,
+                row.y + (row.h - design::CALL_OUTPUT_H) * 0.5,
+                control_w,
+                design::CALL_OUTPUT_H,
+            )
+        };
         match c.phase {
             // Output chip: opens the audio sheet over the same flyout (the
             // card never resizes). The device name on its left is box line
@@ -4307,6 +4315,10 @@ impl Painter {
     /// same `Element::CallOpen` hit rect; the tooltip still names the action.
     /// v0.13.3 owner: an arrow goes between the two marks (handset → Phone
     /// Link), so the row is three glyphs wide and the chip grew with it.
+    /// Owner: the button merges with its parent box — flush against the
+    /// box's right edge and as tall as it, every corner on the box's radius
+    /// (inner corners included) — instead of floating inside it as a chip
+    /// with a 10 DIP gap around it.
     fn call_open_button(
         &mut self,
         rt: &ID2D1RenderTarget,
@@ -4322,7 +4334,10 @@ impl Painter {
             icon,
         } = button;
         let pressed = input.pressed_amount(Element::CallOpen);
-        let draw = pressed_rect(rect, pressed);
+        // Owner: the button is a *section* of the box, not a chip floating
+        // inside it, so it never shrinks away from the box's edge while
+        // pressed — the darkened fill is the press feedback.
+        let draw = rect;
         let base = if pressed.is_some() {
             darken(fill, 0.88)
         } else if input.hovered(Element::CallOpen) {
@@ -4330,7 +4345,13 @@ impl Painter {
         } else {
             fill
         };
-        self.fill_round(rt, draw, design::R_SURFACE, base.with_alpha(alpha));
+        // Owner: every corner of the button is rounded at the box's radius —
+        // the outer ones follow the box's edge, the inner ones sit against
+        // the wording — and the fill is painted exactly once (the tint is
+        // translucent green 16 %: a second squaring pass would composite it
+        // twice and leave a lighter strip down the seam).
+        let radius = design::R_CONTROL;
+        self.fill_round(rt, draw, radius, base.with_alpha(alpha));
         let size = design::CALL_OPEN_ICON;
         let total = size * 3.0 + design::CALL_OPEN_GAP * 2.0;
         let x = draw.center_x() - total * 0.5;
@@ -4350,7 +4371,7 @@ impl Painter {
             0.0,
         );
         if alpha > 0.15 {
-            hits.add(Element::CallOpen, rect, design::R_SURFACE);
+            hits.add(Element::CallOpen, rect, design::R_CONTROL);
         }
     }
 
