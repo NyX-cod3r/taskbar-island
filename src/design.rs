@@ -119,8 +119,22 @@ pub fn card_content_rect(fly: RectD) -> RectD {
 /// own scale, so every hit target is at least 36 × 36 physical px) with 8 design
 /// px gaps (6.4 DIP), a 10 design px top padding (8 DIP) and 18 design px
 /// glyphs (14.4 DIP).
+#[cfg(not(feature = "assistant"))]
 pub const RAIL_BTN: f32 = 28.8;
+#[cfg(not(feature = "assistant"))]
 pub const RAIL_GAP: f32 = 6.4;
+/// Six buttons do not fit at the default pitch (204.8 DIP > 184 available),
+/// so with the assistant each drawn button shrinks to 26 DIP with a 4 DIP gap
+/// (pitch 30; 8 + 6×26 + 5×4 = 184, leaving the required 8 DIP at the
+/// bottom). The HIT target stays 28.8 DIP — 36 physical px at 125 % — and
+/// hit rects on a 30 DIP pitch never overlap.
+#[cfg(feature = "assistant")]
+pub const RAIL_BTN: f32 = 26.0;
+#[cfg(feature = "assistant")]
+pub const RAIL_GAP: f32 = 4.0;
+/// Hit target for a rail button: always 28.8 DIP (equal to [`RAIL_BTN`] in
+/// the default build, larger than the drawn button only with the assistant).
+pub const RAIL_HIT: f32 = 28.8;
 /// Top padding of the button stack (design: 10 px), no longer centred: the
 /// design's stack leaves a wider gap at the bottom than at the top.
 pub const RAIL_INSET: f32 = 8.0;
@@ -130,8 +144,12 @@ pub const RAIL_STROKE: f32 = 1.8;
 pub const RAIL_IND_W: f32 = 2.4;
 pub const RAIL_IND_H: f32 = 14.4;
 pub const RAIL_IND_R: f32 = 2.0;
-/// The indicator is centred on the button: (28.8 - 14.4) / 2 = 7.2 DIP.
+/// The indicator is centred on the button: (28.8 - 14.4) / 2 = 7.2 DIP
+/// (with the assistant: (26 - 14.4) / 2 = 5.8 DIP).
+#[cfg(not(feature = "assistant"))]
 pub const RAIL_IND_DY: f32 = 7.2;
+#[cfg(feature = "assistant")]
+pub const RAIL_IND_DY: f32 = 5.8;
 pub const HEADER_GAP: f32 = 10.0;
 
 // Music card (v0.11 §2 — "redesigned a third time")
@@ -900,6 +918,8 @@ pub enum ActivityKind {
     Shelf,
     Timer,
     Clipboard,
+    #[cfg(feature = "assistant")]
+    Assistant,
 }
 
 // Rail accent per activity (v0.4 Â§3.1). Card-only: the compact pill keeps its
@@ -910,6 +930,9 @@ pub const RAIL_CALL: Color = rgb(0x5B, 0xE3, 0x8F);
 pub const RAIL_SHELF: Color = rgb(0x8F, 0xA6, 0xD6);
 /// v0.7 Clipboard accent.
 pub const RAIL_CLIP: Color = rgb(0x5F, 0xD0, 0xC5);
+/// Assistant accent (design: violet #B69CFF).
+#[cfg(feature = "assistant")]
+pub const RAIL_ASSISTANT: Color = rgb(0xB6, 0x9C, 0xFF);
 
 pub const fn rail_accent(kind: ActivityKind) -> Color {
     match kind {
@@ -918,16 +941,30 @@ pub const fn rail_accent(kind: ActivityKind) -> Color {
         ActivityKind::Call => RAIL_CALL,
         ActivityKind::Shelf => RAIL_SHELF,
         ActivityKind::Clipboard => RAIL_CLIP,
+        #[cfg(feature = "assistant")]
+        ActivityKind::Assistant => RAIL_ASSISTANT,
     }
 }
 
 /// Fixed top-to-bottom order of the rail buttons.
+#[cfg(not(feature = "assistant"))]
 pub const RAIL_ORDER: [ActivityKind; 5] = [
     ActivityKind::Music,
     ActivityKind::Timer,
     ActivityKind::Call,
     ActivityKind::Shelf,
     ActivityKind::Clipboard,
+];
+/// Six buttons with the assistant last; the stack is re-pitched to fit
+/// (see [`RAIL_BTN`]/[`RAIL_GAP`]).
+#[cfg(feature = "assistant")]
+pub const RAIL_ORDER: [ActivityKind; 6] = [
+    ActivityKind::Music,
+    ActivityKind::Timer,
+    ActivityKind::Call,
+    ActivityKind::Shelf,
+    ActivityKind::Clipboard,
+    ActivityKind::Assistant,
 ];
 
 pub fn rail_index(kind: ActivityKind) -> usize {
@@ -1068,8 +1105,14 @@ mod tests {
         assert_eq!(RAIL_INSET, 8.0);
         // The stack is top-aligned at the 8 DIP padding (design: 10 px) and
         // still leaves at least a button-gap of breathing room at the bottom.
+        #[cfg(not(feature = "assistant"))]
         let stack = RAIL_BTN * 5.0 + RAIL_GAP * 4.0;
+        #[cfg(feature = "assistant")]
+        let stack = RAIL_BTN * 6.0 + RAIL_GAP * 5.0;
+        #[cfg(not(feature = "assistant"))]
         close(stack, 169.6);
+        #[cfg(feature = "assistant")]
+        close(stack, 176.0);
         assert!(FLY_H - RAIL_INSET - stack >= 8.0, "stack must fit the card");
     }
 
@@ -1260,6 +1303,8 @@ mod tests {
     /// v0.10 rail: five 28.8 × 28.8 DIP buttons (36 × 36 physical px at the
     /// design's 125 % scale) with 6.4 DIP gaps, 14.4 DIP glyphs and a
     /// 2.4 × 14.4 accent bar centred on the button.
+    /// (The six-button assistant rail has its own test below.)
+    #[cfg(not(feature = "assistant"))]
     #[test]
     fn rail_fits_five_tiles_matches_v07() {
         close(RAIL_W, 38.4);
@@ -1294,6 +1339,46 @@ mod tests {
         // The divider is the design's white 8 % hairline (black 8 % in light).
         assert_eq!(CARD_DIVIDER, white(0.08));
         assert_eq!(LIGHT_CARD_DIVIDER, black(0.08));
+    }
+
+    /// Six-button rail (feature `assistant`): each drawn button shrinks to
+    /// 26 DIP with a 4 DIP gap (pitch 30) so six fit the fixed 192 DIP card
+    /// — 8 + 6×26 + 5×4 = 184, leaving the required 8 DIP at the bottom —
+    /// while every HIT target stays 28.8 DIP (36 physical px at 125 %) and
+    /// never overlaps its neighbour on the 30 DIP pitch.
+    #[cfg(feature = "assistant")]
+    #[test]
+    fn rail_fits_six_tiles_with_the_assistant() {
+        close(RAIL_W, 38.4);
+        close(RAIL_BTN, 26.0);
+        close(RAIL_GAP, 4.0);
+        close(RAIL_GLYPH, 14.4);
+        close(RAIL_IND_W, 2.4);
+        close(RAIL_IND_H, 14.4);
+        close(RAIL_IND_DY, 5.8);
+        close(RAIL_HIT, 28.8);
+        close(RAIL_HIT * 1.25, 36.0);
+        let pitch = RAIL_BTN + RAIL_GAP;
+        close(pitch, 30.0);
+        assert!(RAIL_HIT <= pitch, "hit rects on the pitch must not overlap");
+        let stack = RAIL_BTN * 6.0 + RAIL_GAP * 5.0;
+        close(stack, 176.0);
+        // ... leaving exactly the 8 DIP the design test demands at the bottom.
+        close(FLY_H - RAIL_INSET - stack, 8.0);
+        assert_eq!(RAIL_ORDER.len(), 6);
+        assert_eq!(
+            RAIL_ORDER,
+            [
+                ActivityKind::Music,
+                ActivityKind::Timer,
+                ActivityKind::Call,
+                ActivityKind::Shelf,
+                ActivityKind::Clipboard,
+                ActivityKind::Assistant,
+            ]
+        );
+        assert_eq!(rail_accent(ActivityKind::Assistant), RAIL_ASSISTANT);
+        assert_eq!(RAIL_ASSISTANT, rgb(0xB6, 0x9C, 0xFF));
     }
 
     /// v0.11 §4 call card: three rows sized from the design's own px

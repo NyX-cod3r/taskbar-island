@@ -1992,7 +1992,10 @@ impl Painter {
                 scale,
                 stroke_units,
             );
-            hits.add(element, rect, design::R_CONTROL);
+            // The hit target is always 28.8 DIP (36 physical px at 125 %);
+            // with the assistant the drawn button is 26 DIP on a 30 DIP
+            // pitch, so the larger hit rects still never overlap.
+            hits.add(element, rail_hit_rect(rect), design::R_CONTROL);
         }
 
         // Indicator slides between button centres in 160 ms. It is drawn last
@@ -6259,6 +6262,20 @@ fn rail_index(kind: ActivityKind) -> usize {
         .unwrap_or(0)
 }
 
+/// The hit target centred on the drawn button: always `RAIL_HIT` (28.8 DIP,
+/// 36 physical px at 125 %). Identical to the drawn rect in the default
+/// build; with the assistant the drawn button is 26 DIP but the target keeps
+/// its full size (30 DIP pitch, so targets never overlap).
+fn rail_hit_rect(drawn: RectD) -> RectD {
+    let grow = (design::RAIL_HIT - design::RAIL_BTN) * 0.5;
+    RectD::new(
+        drawn.x - grow,
+        drawn.y - grow,
+        design::RAIL_HIT,
+        design::RAIL_HIT,
+    )
+}
+
 fn stage_icon(index: usize) -> IconId {
     match index {
         0 => IconId::File,
@@ -6274,6 +6291,8 @@ fn rail_icon(kind: ActivityKind) -> IconId {
         ActivityKind::Call => IconId::RailCall,
         ActivityKind::Shelf => IconId::RailShelf,
         ActivityKind::Clipboard => IconId::Clipboard,
+        #[cfg(feature = "assistant")]
+        ActivityKind::Assistant => IconId::RailAssistant,
     }
 }
 
@@ -6285,6 +6304,8 @@ fn rail_label(kind: ActivityKind) -> &'static str {
         ActivityKind::Call => "Call",
         ActivityKind::Shelf => "Shelf",
         ActivityKind::Clipboard => "Clipboard",
+        #[cfg(feature = "assistant")]
+        ActivityKind::Assistant => "Assistant",
     }
 }
 

@@ -20,6 +20,10 @@ default = []
 # Video conversion is intentionally unavailable in v1: no ffmpeg, no bundled
 # tool, no download. The Convert board shows the disabled video options.
 video = []
+# The assistant is a thin pipe client to the C# engine (Step 5). Off by
+# default: every assistant module, constant, enum variant and test sits
+# behind this flag and the default build behaves exactly as today.
+assistant = []
 
 [dependencies]
 windows = { version = "0.62", features = [

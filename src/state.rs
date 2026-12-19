@@ -15,26 +15,53 @@ use crate::design::ActivityKind;
 pub enum PillState {
     Idle,
     Music,
-    ClipboardPop { added: u32 },
+    ClipboardPop {
+        added: u32,
+    },
     TimerAlert,
     ActiveCall,
     IncomingCall,
+    /// A user-started assistant interaction (listening, thinking, working or
+    /// done); it is removed again when the engine reports `idle`.
+    #[cfg(feature = "assistant")]
+    Assistant,
 }
 
 pub fn pill_priority(states: &[PillState]) -> PillState {
-    let rank = |state: PillState| match state {
+    states
+        .iter()
+        .copied()
+        .min_by_key(|state| pill_rank(*state))
+        .unwrap_or(PillState::Idle)
+}
+
+/// Smaller wins. Kept as a pair of cfg twins so the default build's ranking
+/// is untouched byte-for-byte; the assistant inserts itself between an
+/// active call and the timer alert (Step 5.2: a user-started assistant
+/// interaction outranks music and the timer, never a call).
+#[cfg(not(feature = "assistant"))]
+fn pill_rank(state: PillState) -> u8 {
+    match state {
         PillState::IncomingCall => 0,
         PillState::ActiveCall => 1,
         PillState::TimerAlert => 2,
         PillState::ClipboardPop { .. } => 3,
         PillState::Music => 4,
         PillState::Idle => 5,
-    };
-    states
-        .iter()
-        .copied()
-        .min_by_key(|state| rank(*state))
-        .unwrap_or(PillState::Idle)
+    }
+}
+
+#[cfg(feature = "assistant")]
+fn pill_rank(state: PillState) -> u8 {
+    match state {
+        PillState::IncomingCall => 0,
+        PillState::ActiveCall => 1,
+        PillState::Assistant => 2,
+        PillState::TimerAlert => 3,
+        PillState::ClipboardPop { .. } => 4,
+        PillState::Music => 5,
+        PillState::Idle => 6,
+    }
 }
 
 /// The activity whose pill wins when several live states compete. `None`
@@ -44,6 +71,8 @@ pub fn pill_winner(states: &[PillState]) -> Option<ActivityKind> {
     match pill_priority(states) {
         PillState::Idle => None,
         PillState::IncomingCall | PillState::ActiveCall => Some(ActivityKind::Call),
+        #[cfg(feature = "assistant")]
+        PillState::Assistant => Some(ActivityKind::Assistant),
         PillState::TimerAlert => Some(ActivityKind::Timer),
         PillState::ClipboardPop { .. } => Some(ActivityKind::Clipboard),
         PillState::Music => Some(ActivityKind::Music),
@@ -55,6 +84,10 @@ pub fn rank(kind: ActivityKind, timer_finished: bool) -> u8 {
     match kind {
         ActivityKind::Call => 1,
         ActivityKind::Timer if timer_finished => 2,
+        // Step 5.2: a live assistant interaction outranks music and a
+        // running timer but never a call (or the finishing timer alert).
+        #[cfg(feature = "assistant")]
+        ActivityKind::Assistant => 3,
         ActivityKind::Music => 4,
         ActivityKind::Timer => 5,
         ActivityKind::Shelf => 6,
@@ -284,5 +317,60 @@ mod tests {
         r.update(&live(&[ActivityKind::Music]));
         assert_eq!(r.main, Some(ActivityKind::Music));
         assert_eq!(r.pinned, None);
+    }
+
+    /// Step 5.2: a user-started assistant interaction (listening, thinking,
+    /// working, done) outranks music and the timer but never a call, and it
+    /// releases the pill as soon as the engine reports `idle` again.
+    #[cfg(feature = "assistant")]
+    #[test]
+    fn assistant_outranks_music_and_timer_but_never_a_call() {
+        // Pill arbitration.
+        assert_eq!(
+            pill_priority(&[PillState::Music, PillState::Assistant]),
+            PillState::Assistant
+        );
+        assert_eq!(
+            pill_priority(&[PillState::TimerAlert, PillState::Assistant]),
+            PillState::Assistant
+        );
+        assert_eq!(
+            pill_priority(&[PillState::IncomingCall, PillState::Assistant]),
+            PillState::IncomingCall
+        );
+        assert_eq!(
+            pill_priority(&[PillState::ActiveCall, PillState::Assistant]),
+            PillState::ActiveCall
+        );
+        assert_eq!(
+            pill_winner(&[PillState::Assistant]),
+            Some(ActivityKind::Assistant)
+        );
+        // Idle releases the pill: the next live state wins again.
+        assert_eq!(
+            pill_priority(&[PillState::Music, PillState::Idle]),
+            PillState::Music
+        );
+
+        // Ranker reference: assistant beats music and a running timer.
+        let mut r = Ranker::default();
+        r.update(&[
+            Live::new(ActivityKind::Music),
+            Live::new(ActivityKind::Assistant),
+            Live::timer(false),
+        ]);
+        assert_eq!(r.main, Some(ActivityKind::Assistant));
+        assert_eq!(r.second, Some(ActivityKind::Music));
+
+        // ... but never a live call.
+        r.update(&[
+            Live::new(ActivityKind::Call),
+            Live::new(ActivityKind::Assistant),
+        ]);
+        assert_eq!(r.main, Some(ActivityKind::Call));
+
+        // Back to idle: the assistant leaves the live set and music wins.
+        r.update(&[Live::new(ActivityKind::Music)]);
+        assert_eq!(r.main, Some(ActivityKind::Music));
     }
 }

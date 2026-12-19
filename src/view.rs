@@ -50,6 +50,10 @@ pub enum IconId {
     RailCall,
     RailShelf,
     Clipboard,
+    /// Assistant rail glyph (feature `assistant`): the app's own mark — a
+    /// circle with a wave across it (assets/app.png).
+    #[cfg(feature = "assistant")]
+    RailAssistant,
     Tray,
     Convert,
     Check,

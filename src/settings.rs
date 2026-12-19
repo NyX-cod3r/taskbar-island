@@ -43,6 +43,10 @@ impl Enabled {
             ActivityKind::Shelf => self.shelf,
             ActivityKind::Timer => self.timer,
             ActivityKind::Clipboard => self.clipboard,
+            // The assistant has no on/off setting in this session: when the
+            // feature is built in, its rail button is always available.
+            #[cfg(feature = "assistant")]
+            ActivityKind::Assistant => true,
         }
     }
 }

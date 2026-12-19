@@ -178,6 +178,14 @@ pub fn spec(icon: IconId) -> IconSpec {
             filled: false,
             stroke: 2.0,
         },
+        // The app's own mark (assets/app.png): a circle with a wave across
+        // it — three shallow arcs (up, down, up) spanning the circle.
+        #[cfg(feature = "assistant")]
+        IconId::RailAssistant => IconSpec {
+            path: "M4 12a8 8 0 1 0 16 0a8 8 0 1 0-16 0M4.5 12a2.5 2.5 0 0 1 4.5 0a2.5 2.5 0 0 0 4.5 0a2.5 2.5 0 0 1 4.5 0",
+            filled: false,
+            stroke: 2.0,
+        },
         // v0.7 clipboard: clip rect plus the board outline.
         IconId::Clipboard => IconSpec {
             path: "M9 3h6a1 1 0 0 1 1 1v2a1 1 0 0 1-1 1H9a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1zM16 5h2a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h2",
@@ -1011,6 +1019,8 @@ mod tests {
             IconId::RailTimer,
             IconId::RailCall,
             IconId::RailShelf,
+            #[cfg(feature = "assistant")]
+            IconId::RailAssistant,
             IconId::Tray,
             IconId::Convert,
             IconId::Check,
