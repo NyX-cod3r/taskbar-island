@@ -56,6 +56,8 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
 };
 
+#[cfg(feature = "assistant")]
+use crate::activities::assistant::{self, Assistant};
 use crate::activities::call::{self, AudioCommand, CallRuntime};
 use crate::activities::call_state::CallPhase;
 use crate::activities::callsrc::{self, action::CallAction, CallMachine, Signal};
@@ -550,6 +552,11 @@ struct Surface {
     theme: Theme,
     media_rx: Receiver<Option<MediaSnapshot>>,
     media_tx: Sender<MediaCommand>,
+    /// Step 5.2: the assistant engine connection. `None` until the user first
+    /// clicks the assistant rail button — the engine is never started just by
+    /// launching the island.
+    #[cfg(feature = "assistant")]
+    assistant: Option<Assistant>,
     media_snapshot: Option<MediaSnapshot>,
     /// First moment the worker reported no session while a snapshot was live.
     media_missing_at: Option<Instant>,
@@ -2483,6 +2490,47 @@ extern "system" fn wnd_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LP
             });
             LRESULT(0)
         }
+        // Step 5.2: everything the assistant engine worker queued. Only the
+        // connection outcomes are acted on here; the card (Step 5.5) consumes
+        // the rest, which are parsed now so the protocol is exercised whole.
+        #[cfg(feature = "assistant")]
+        assistant::WM_APP_ASSISTANT => {
+            with_surface(|surface| {
+                let events = match surface.assistant.as_mut() {
+                    Some(connection) => connection.drain(),
+                    None => return,
+                };
+                let mut over = false;
+                for event in events {
+                    match event {
+                        assistant::Event::Ready => crate::log::log("assistant: ready"),
+                        assistant::Event::State(state) => {
+                            crate::log::log(&format!("assistant.state: {}", state.as_str()));
+                        }
+                        assistant::Event::Say { .. }
+                        | assistant::Event::Done { .. }
+                        | assistant::Event::Error { .. }
+                        | assistant::Event::Choose { .. }
+                        | assistant::Event::Confirm { .. }
+                        | assistant::Event::History(_) => {}
+                        // Nothing is left to write to: drop the connection so
+                        // the next assistant rail click starts a fresh one.
+                        assistant::Event::Disconnected => {
+                            over = true;
+                            crate::log::log("assistant: disconnected");
+                        }
+                        assistant::Event::EngineNotFound => {
+                            over = true;
+                            crate::log::log("assistant: engine not found");
+                        }
+                    }
+                }
+                if over {
+                    surface.assistant = None;
+                }
+            });
+            LRESULT(0)
+        }
         WM_TIMER if wparam.0 == CONVERT_TIMER_ID => {
             with_surface(|surface| {
                 if surface.advance_convert(std::time::Instant::now()) {
@@ -3100,6 +3148,8 @@ impl Surface {
             theme: Theme::current().with_taskbar_tone(sampled_taskbar_tone(hwnd)),
             media_rx,
             media_tx,
+            #[cfg(feature = "assistant")]
+            assistant: None,
             media_snapshot: None,
             media_missing_at: None,
             media_command_at: None,
@@ -5980,6 +6030,14 @@ impl Surface {
         }
         if self.content_phase != ContentPhase::Idle {
             return;
+        }
+        // Step 5.2: the first click pays for the engine. A click after
+        // "engine not found" is the retry that state offers, because the
+        // WM_APP_ASSISTANT handler has already dropped the dead connection.
+        #[cfg(feature = "assistant")]
+        if kind == ActivityKind::Assistant && self.assistant.is_none() {
+            crate::log::log("assistant: connecting to the engine");
+            self.assistant = Some(Assistant::start(self.hwnd));
         }
         let current = self
             .rail_current

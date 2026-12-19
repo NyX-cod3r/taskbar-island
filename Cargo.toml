@@ -22,8 +22,12 @@ default = []
 video = []
 # The assistant is a thin pipe client to the C# engine (Step 5). Off by
 # default: every assistant module, constant, enum variant and test sits
-# behind this flag and the default build behaves exactly as today.
-assistant = []
+# behind this flag and the default build behaves exactly as today. The flag
+# also gates the two Win32 features the client needs — ReadFile/WriteFile
+# name the OVERLAPPED type, and the test-only fake engine serves a named
+# pipe — so the default build gains no new Windows API surface at all.
+# Neither is networking: the offline audit's denied list is untouched.
+assistant = ["windows/Win32_System_IO", "windows/Win32_System_Pipes"]
 
 [dependencies]
 windows = { version = "0.62", features = [

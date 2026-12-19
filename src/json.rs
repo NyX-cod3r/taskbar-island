@@ -83,6 +83,56 @@ pub fn to_string_pretty(value: &Json) -> String {
     out
 }
 
+/// Compact single-line writer. The assistant pipe frames one JSON value per
+/// line, so its client needs a writer with no newlines or spaces — the
+/// pretty writer is for files. Added in Step 5.2 for the pipe contract; the
+/// reader is unchanged.
+#[allow(dead_code)]
+pub fn to_string(value: &Json) -> String {
+    let mut out = String::new();
+    write_compact(value, &mut out);
+    out
+}
+
+#[allow(dead_code)]
+fn write_compact(value: &Json, out: &mut String) {
+    match value {
+        Json::Null => out.push_str("null"),
+        Json::Bool(true) => out.push_str("true"),
+        Json::Bool(false) => out.push_str("false"),
+        Json::Num(n) => {
+            if n.fract() == 0.0 && n.abs() < 9_007_199_254_740_992.0 {
+                out.push_str(&format!("{}", *n as i64));
+            } else {
+                out.push_str(&format!("{n}"));
+            }
+        }
+        Json::Str(s) => write_string(s, out),
+        Json::Arr(items) => {
+            out.push('[');
+            for (i, item) in items.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                write_compact(item, out);
+            }
+            out.push(']');
+        }
+        Json::Obj(fields) => {
+            out.push('{');
+            for (i, (k, v)) in fields.iter().enumerate() {
+                if i > 0 {
+                    out.push(',');
+                }
+                write_string(k, out);
+                out.push(':');
+                write_compact(v, out);
+            }
+            out.push('}');
+        }
+    }
+}
+
 #[allow(dead_code)]
 fn write_value(value: &Json, indent: usize, out: &mut String) {
     match value {
