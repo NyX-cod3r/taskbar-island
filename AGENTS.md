@@ -918,6 +918,17 @@
     change): `edge-smoke.ps1`, `convert-e2e.ps1`, `modify-flow.ps1`,
     `engine-failure.ps1`, the 60-minute soak, the DPI matrix. **Not tested**:
     a real Phone Link call (inherits everything from v0.9-v0.13.4).
+  - **Released**: branch pushed, tag `v0.13.5` pushed at `d2d9726` (push
+    `refs/tags/v0.13.5` — the plain refspec is ambiguous with the branch of the
+    same name) → workflow `release` run **50546333641** `success`
+    (tag↔`Cargo.toml`, tests, installer, hash, draft with 4 assets); the draft
+    was hash- and VERSIONINFO-verified (`target\verify-v0.13.5\`: setup hash =
+    published `.sha256` `2d0e497b…f99510`, payload hash = `manifest.txt`
+    `48cf6598…38292`, both `0.13.5`) and **published** on 2026-12-20 —
+    `releases/latest` resolves to v0.13.5 with all four assets, and
+    `releases/latest/download/manifest.txt` (the self-update URL) serves
+    `version=0.13.5` with a payload that answers HEAD 200 at the manifest size
+    (4,277,760 B). Unsigned, as before (SignPath still `[AFTER APPROVAL]`).
 
 ## Version naming (x.y.z)
 
