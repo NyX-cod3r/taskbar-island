@@ -3,6 +3,8 @@
 use std::collections::HashMap;
 use std::mem::{size_of, ManuallyDrop};
 use std::path::PathBuf;
+#[cfg(feature = "assistant")]
+use std::sync::atomic::AtomicU8;
 use std::sync::atomic::{AtomicBool, AtomicIsize, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex};
@@ -40,6 +42,11 @@ use windows::Win32::UI::Input::KeyboardAndMouse::{
     VK_CONTROL, VK_DELETE, VK_DOWN, VK_END, VK_ESCAPE, VK_HOME, VK_LBUTTON, VK_RETURN, VK_SHIFT,
     VK_SPACE, VK_T, VK_TAB, VK_UP, VK_V,
 };
+// Step 5.3 (Option A): the translation path and the state it needs.
+#[cfg(feature = "assistant")]
+use windows::Win32::UI::Input::KeyboardAndMouse::{
+    GetKeyboardLayout, GetKeyboardState, ToUnicodeEx,
+};
 use windows::Win32::UI::WindowsAndMessaging::{
     CallNextHookEx, CreateWindowExW, DefWindowProcW, DestroyWindow, DispatchMessageW, GetCursorPos,
     GetForegroundWindow, GetMessageW, GetParent, GetSystemMetrics, GetWindow, GetWindowRect,
@@ -55,9 +62,17 @@ use windows::Win32::UI::WindowsAndMessaging::{
     WM_SETTINGCHANGE, WM_THEMECHANGED, WM_TIMER, WNDCLASSEXW, WS_CHILD, WS_EX_NOACTIVATE,
     WS_EX_NOREDIRECTIONBITMAP, WS_EX_TOOLWINDOW, WS_EX_TOPMOST, WS_POPUP, WS_VISIBLE,
 };
+// Step 5.3 (Option A): modifier key-ups and the system-key messages Alt
+// combinations arrive on — the hook needs them to keep its modifier state.
+#[cfg(feature = "assistant")]
+use windows::Win32::UI::WindowsAndMessaging::{
+    GetWindowThreadProcessId, WM_KEYUP, WM_SYSKEYDOWN, WM_SYSKEYUP,
+};
 
 #[cfg(feature = "assistant")]
 use crate::activities::assistant::{self, Assistant};
+#[cfg(feature = "assistant")]
+use crate::activities::assistant_input::{self, DisarmReason, Edit, Intent, Modifiers};
 use crate::activities::call::{self, AudioCommand, CallRuntime};
 use crate::activities::call_state::CallPhase;
 use crate::activities::callsrc::{self, action::CallAction, CallMachine, Signal};
@@ -144,6 +159,22 @@ const SLIDE_TIMER_ID: usize = 21;
 /// reposition arrives as a storm of `LOCATIONCHANGE`s, and only the edge
 /// still current after the storm may flip the island.
 const EDGE_DEBOUNCE_TIMER_ID: usize = 22;
+/// Step 5.3 (Option A): posted by the scoped key hook for a key the assistant
+/// input row consumed. `wparam` is the virtual key, `lparam` the hook's
+/// packed modifiers + toggle bits + scan code (`assistant_input::pack_key`).
+#[cfg(feature = "assistant")]
+const WM_APP_INPUT_KEY: u32 = WM_APP + 59;
+/// One-shot: the input row lets go after this long without a key. The value
+/// itself lives in `assistant_input` (it is the disarm rule's own constant,
+/// unit-tested there) — this is only the milliseconds `SetTimer` wants.
+#[cfg(feature = "assistant")]
+const INPUT_IDLE_TIMER_ID: usize = 23;
+#[cfg(feature = "assistant")]
+const INPUT_IDLE_MS: u32 = assistant_input::INPUT_IDLE_DISARM.as_millis() as u32;
+/// Caret blink while the row is armed — the only new cadence, and it dies
+/// with the row (animating, so the 1 s rule does not apply).
+#[cfg(feature = "assistant")]
+const INPUT_CARET_TIMER_ID: usize = 24;
 const SLIDE_TICK_MS: u32 = 16;
 /// How long an action's inline message stays on the card before the status
 /// line takes over again (no timer: the 1 Hz call tick re-renders it).
@@ -161,6 +192,21 @@ static HOOK_HWND: AtomicIsize = AtomicIsize::new(0);
 
 /// Set only while the rail keyboard hook is armed.
 static HOOK_KEYS_HWND: AtomicIsize = AtomicIsize::new(0);
+
+/// Step 5.3 (Option A): set only while the assistant input row is armed.
+/// While it is non-zero the low-level hook classifies keys and **consumes**
+/// the ones `assistant_input::classify` claims; at 0 the hook forwards
+/// everything exactly as it did before.
+#[cfg(feature = "assistant")]
+static HOOK_INPUT_HWND: AtomicIsize = AtomicIsize::new(0);
+/// Modifier bits the hook observed (see `assistant_input::MOD_*`), refreshed
+/// on every key transition while the row is armed.
+#[cfg(feature = "assistant")]
+static HOOK_INPUT_MODS: AtomicU8 = AtomicU8::new(0);
+/// Caps/Num/Scroll toggle bits for `ToUnicodeEx`, tracked from the toggle
+/// keys that pass straight through (seeded when the hook is installed).
+#[cfg(feature = "assistant")]
+static HOOK_INPUT_TOGGLES: AtomicU8 = AtomicU8::new(0);
 
 /// §7 Stage A: the pill child (`WS_CHILD` inside `Shell_TrayWnd`). 0 whenever
 /// the island is drawing the pill in its own top-level window instead (embed
@@ -557,6 +603,23 @@ struct Surface {
     /// launching the island.
     #[cfg(feature = "assistant")]
     assistant: Option<Assistant>,
+    /// Step 5.3 (Option A): the typed field itself, held behind
+    /// `assistant_input::TextInput` so a real `EDIT` control (option B) can
+    /// replace it later without touching the hook or the card. The text
+    /// lives nowhere else and is dropped when the card closes; the only
+    /// copy that leaves the island is the `submit` message.
+    #[cfg(feature = "assistant")]
+    assistant_input: Box<dyn assistant_input::TextInput>,
+    /// Armed/disarmed with the 30 s idle deadline (the disarm rules are
+    /// unit-tested in `assistant_input`).
+    #[cfg(feature = "assistant")]
+    input_arming: assistant_input::Arming,
+    /// Blink phase of the self-drawn caret; only ever true while armed.
+    #[cfg(feature = "assistant")]
+    input_caret_on: bool,
+    /// Client-side id counter for `Outbound::Submit`.
+    #[cfg(feature = "assistant")]
+    input_submit_seq: u32,
     media_snapshot: Option<MediaSnapshot>,
     /// First moment the worker reported no session while a snapshot was live.
     media_missing_at: Option<Instant>,
@@ -961,36 +1024,90 @@ pub fn message_loop() -> Result<()> {
 /// can never own focus; this hook forwards arrow/Enter/Space keys to the card
 /// while it is open and the pointer or keyboard focus is on the rail. It never
 /// swallows a key, so the foreground app keeps working normally.
+///
+/// Step 5.3 (Option A) adds one exception: while the assistant input row is
+/// armed (`HOOK_INPUT_HWND`), keys `assistant_input::classify` claims are
+/// posted to the UI thread and **consumed** here so they reach only the row.
+/// The callback itself stays trivial — classify, one `PostMessageW`, return —
+/// which keeps it far inside the low-level hook's timeout.
 unsafe extern "system" fn low_level_keyboard_proc(
     code: i32,
     wparam: WPARAM,
     lparam: LPARAM,
 ) -> LRESULT {
-    if code >= 0 && wparam.0 as u32 == WM_KEYDOWN {
+    if code >= 0 {
         // SAFETY: for code >= 0 Win32 guarantees `lparam` is a KBDLLHOOKSTRUCT.
         let info = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
         let vk = info.vkCode;
-        let interesting = [
-            VK_UP, VK_DOWN, VK_HOME, VK_END, VK_RETURN, VK_SPACE, VK_TAB, VK_DELETE,
-            // §3: Esc reaches the paused island (dismiss the notice card).
-            VK_ESCAPE,
-        ]
-        .iter()
-        .any(|key| key.0 as u32 == vk);
-        let target = HOOK_KEYS_HWND.load(Ordering::Relaxed);
-        if interesting && target != 0 {
-            // SAFETY: the hook is armed only while that island window exists.
-            unsafe {
-                let _ = PostMessageW(
-                    Some(HWND(target as *mut core::ffi::c_void)),
-                    WM_APP_RAIL_KEY,
-                    WPARAM(vk as usize),
-                    LPARAM(0),
+        let message = wparam.0 as u32;
+
+        #[cfg(feature = "assistant")]
+        {
+            let down = message == WM_KEYDOWN || message == WM_SYSKEYDOWN;
+            let up = message == WM_KEYUP || message == WM_SYSKEYUP;
+            // Caps/Num/Scroll toggle bits for `ToUnicodeEx`. The toggle keys
+            // are never classified, so they always pass through — this only
+            // keeps our copy current while the hook is installed.
+            if down {
+                if let Some(bit) = assistant_input::toggle_bit(vk) {
+                    HOOK_INPUT_TOGGLES.fetch_or(bit, Ordering::Relaxed);
+                }
+            }
+            let target = HOOK_INPUT_HWND.load(Ordering::Relaxed);
+            if target != 0 && (down || up) {
+                let bits = assistant_input::track_modifiers(
+                    HOOK_INPUT_MODS.load(Ordering::Relaxed),
+                    vk,
+                    down,
                 );
+                HOOK_INPUT_MODS.store(bits, Ordering::Relaxed);
+                if down
+                    && assistant_input::classify(vk, assistant_input::mods_from_bits(bits))
+                        .is_some()
+                {
+                    let packed = assistant_input::pack_key(
+                        bits,
+                        HOOK_INPUT_TOGGLES.load(Ordering::Relaxed),
+                        info.scanCode,
+                    );
+                    // SAFETY: the hook is armed only while that island window exists.
+                    unsafe {
+                        let _ = PostMessageW(
+                            Some(HWND(target as *mut core::ffi::c_void)),
+                            WM_APP_INPUT_KEY,
+                            WPARAM(vk as usize),
+                            LPARAM(packed as isize),
+                        );
+                    }
+                    // Consumed: the foreground app must not see this key.
+                    return LRESULT(1);
+                }
+            }
+        }
+
+        if message == WM_KEYDOWN {
+            let interesting = [
+                VK_UP, VK_DOWN, VK_HOME, VK_END, VK_RETURN, VK_SPACE, VK_TAB, VK_DELETE,
+                // §3: Esc reaches the paused island (dismiss the notice card).
+                VK_ESCAPE,
+            ]
+            .iter()
+            .any(|key| key.0 as u32 == vk);
+            let target = HOOK_KEYS_HWND.load(Ordering::Relaxed);
+            if interesting && target != 0 {
+                // SAFETY: the hook is armed only while that island window exists.
+                unsafe {
+                    let _ = PostMessageW(
+                        Some(HWND(target as *mut core::ffi::c_void)),
+                        WM_APP_RAIL_KEY,
+                        WPARAM(vk as usize),
+                        LPARAM(0),
+                    );
+                }
             }
         }
     }
-    // SAFETY: pass-through chain; the hook never consumes the key.
+    // SAFETY: pass-through chain for everything the row did not claim.
     unsafe { CallNextHookEx(None, code, wparam, lparam) }
 }
 
@@ -2095,6 +2212,14 @@ extern "system" fn wnd_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LP
                                     surface.activate_rail(kind);
                                     None
                                 }
+                                // Step 5.3 (Option A): clicking into the row
+                                // is the only thing that arms the hook — a
+                                // card opened for reading never eats a key.
+                                #[cfg(feature = "assistant")]
+                                Element::AssistantInput => {
+                                    surface.arm_assistant_input();
+                                    None
+                                }
                                 Element::TimerStop => {
                                     let now = Instant::now();
                                     surface.timer.stop();
@@ -2531,6 +2656,50 @@ extern "system" fn wnd_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LP
             });
             LRESULT(0)
         }
+        // Step 5.3 (Option A): one key the input row claimed. The hook did
+        // nothing but classify and post — the translation, the edit and the
+        // one `submit` line all happen here on the UI thread.
+        #[cfg(feature = "assistant")]
+        WM_APP_INPUT_KEY => {
+            with_surface(|surface| {
+                surface.handle_input_key(wparam.0 as u32, lparam.0 as u32);
+                unsafe {
+                    let _ = PostMessageW(Some(hwnd), WM_PAINT, WPARAM(0), LPARAM(0));
+                }
+            });
+            LRESULT(0)
+        }
+        // 30 s without a key: the row lets go (its text stays for the next
+        // click into it). The one-shot only exists while the row is armed.
+        #[cfg(feature = "assistant")]
+        WM_TIMER if wparam.0 == INPUT_IDLE_TIMER_ID => {
+            with_surface(|surface| {
+                // The deadline is re-checked here rather than trusted, so a
+                // late or duplicate timer can never disarm a live row.
+                if let Some(reason) = surface.input_arming.idle(Instant::now()) {
+                    surface.disarm_assistant_input(reason);
+                    unsafe {
+                        let _ = PostMessageW(Some(hwnd), WM_PAINT, WPARAM(0), LPARAM(0));
+                    }
+                }
+            });
+            LRESULT(0)
+        }
+        // The caret blink. It exists only while the row is armed, so an idle
+        // card never pays for it.
+        #[cfg(feature = "assistant")]
+        WM_TIMER if wparam.0 == INPUT_CARET_TIMER_ID => {
+            with_surface(|surface| {
+                if surface.input_arming.is_armed() {
+                    surface.input_caret_on = !surface.input_caret_on;
+                    surface.sync_assistant_view();
+                    unsafe {
+                        let _ = PostMessageW(Some(hwnd), WM_PAINT, WPARAM(0), LPARAM(0));
+                    }
+                }
+            });
+            LRESULT(0)
+        }
         WM_TIMER if wparam.0 == CONVERT_TIMER_ID => {
             with_surface(|surface| {
                 if surface.advance_convert(std::time::Instant::now()) {
@@ -2665,6 +2834,10 @@ extern "system" fn wnd_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LP
         // The card belongs to the taskbar's UI and closes with it.
         crate::anchor::WM_APP_FOREGROUND => {
             with_surface(|surface| {
+                // Step 5.3: a shell flyout or an app switch took focus — the
+                // input row lets go before the card starts closing.
+                #[cfg(feature = "assistant")]
+                surface.disarm_assistant_input(DisarmReason::FocusLost);
                 if surface.flyout_open {
                     surface.begin_close_flyout(Instant::now());
                 }
@@ -3150,6 +3323,14 @@ impl Surface {
             media_tx,
             #[cfg(feature = "assistant")]
             assistant: None,
+            #[cfg(feature = "assistant")]
+            assistant_input: Box::new(assistant_input::BufferedInput::new()),
+            #[cfg(feature = "assistant")]
+            input_arming: assistant_input::Arming::new(),
+            #[cfg(feature = "assistant")]
+            input_caret_on: false,
+            #[cfg(feature = "assistant")]
+            input_submit_seq: 0,
             media_snapshot: None,
             media_missing_at: None,
             media_command_at: None,
@@ -4440,7 +4621,15 @@ impl Surface {
             Some(ActivityKind::Timer) => self.show_timer(now),
             Some(ActivityKind::Shelf) => self.show_shelf(),
             Some(ActivityKind::Clipboard) => self.show_clipboard(),
-            _ => self.view.main = Some(ViewModel::idle(self.theme.shelf_color())),
+            #[cfg(feature = "assistant")]
+            Some(ActivityKind::Assistant) => self.show_assistant(),
+            _ => {
+                // Another activity owns the card: the assistant field goes
+                // with it (its text is dropped, the hook stops consuming).
+                #[cfg(feature = "assistant")]
+                self.close_assistant_input();
+                self.view.main = Some(ViewModel::idle(self.theme.shelf_color()))
+            }
         }
     }
 
@@ -5502,6 +5691,51 @@ impl Surface {
         });
     }
 
+    /// Step 5.3: the assistant card. The body is only the input row for now
+    /// (history and the chips land with Step 5.5) — built straight from the
+    /// field, so the row can never disagree with what is actually typed.
+    #[cfg(feature = "assistant")]
+    fn show_assistant(&mut self) {
+        let accent = design::RAIL_ASSISTANT;
+        let text = self.assistant_input.text().to_owned();
+        let caret = self.assistant_input.caret();
+        let selection = self.assistant_input.selection();
+        let armed = self.input_arming.is_armed();
+        let caret_on = armed && self.input_caret_on;
+        self.view.main = Some(ActivityView {
+            kind: ActivityKind::Assistant,
+            accent,
+            pill: PillView {
+                icon: IconId::RailAssistant,
+                tile: TileView::colored(accent),
+                label: "Assistant".into(),
+                value: "Ask your PC".into(),
+                progress: None,
+                kind: PillKind::Normal,
+                art: None,
+            },
+            flyout: FlyoutView {
+                kind: ActivityKind::Assistant,
+                leading: Leading::Glyph {
+                    icon: IconId::RailAssistant,
+                    bg: accent,
+                    fg: design::DARK_GLYPH,
+                },
+                title: "Assistant".into(),
+                subtitle: Subtitle::default(),
+                status: design::ASSIST_SCOPE.into(),
+                status_accent: false,
+                body: Body::Assistant(crate::view::AssistantBody {
+                    text,
+                    caret,
+                    selection,
+                    caret_on,
+                    armed,
+                }),
+            },
+        });
+    }
+
     /// Honest empty states for an activity pinned before it has live content.
     fn placeholder(&self, kind: ActivityKind) -> ActivityView {
         match kind {
@@ -5983,6 +6217,17 @@ impl Surface {
             return;
         }
         HOOK_KEYS_HWND.store(self.hwnd.0 as isize, Ordering::Relaxed);
+        // Step 5.3: start the Caps/Num/Scroll bits from whatever this thread
+        // last knew; the hook keeps them current from then on (the toggle
+        // keys always pass through).
+        #[cfg(feature = "assistant")]
+        {
+            let mut state = [0u8; 256];
+            // SAFETY: the array is exactly 256 bytes, as the API requires.
+            if unsafe { GetKeyboardState(&mut state) }.is_ok() {
+                HOOK_INPUT_TOGGLES.store(assistant_input::toggles_from(&state), Ordering::Relaxed);
+            }
+        }
         // SAFETY: WH_KEYBOARD_LL accepts a null module handle and thread id 0.
         match unsafe { SetWindowsHookExW(WH_KEYBOARD_LL, Some(low_level_keyboard_proc), None, 0) } {
             Ok(hook) => self.keyboard_hook = Some(hook),
@@ -5998,6 +6243,201 @@ impl Surface {
             }
         }
         HOOK_KEYS_HWND.store(0, Ordering::Relaxed);
+        // Without the hook nothing can be consumed, so the row can never be
+        // armed either — the static goes first, then the state that drives
+        // the caret and the idle timer.
+        #[cfg(feature = "assistant")]
+        {
+            HOOK_INPUT_HWND.store(0, Ordering::Relaxed);
+            self.disarm_assistant_input(DisarmReason::CardClosed);
+        }
+    }
+
+    // ---------------------------------------------------- assistant input
+
+    /// Step 5.3 (Option A): arm the input row. The click *into the row* is
+    /// what starts consuming keys, so a card opened for reading never eats a
+    /// keystroke (`docs/assistant-input-options.md`, arming rule).
+    #[cfg(feature = "assistant")]
+    fn arm_assistant_input(&mut self) {
+        if self.input_arming.is_armed() {
+            return;
+        }
+        // Seed from the physical state: the hook only sees keys from here
+        // on, and Shift/Ctrl may already be down.
+        let mods = assistant_input::current_modifiers();
+        HOOK_INPUT_MODS.store(assistant_input::mods_bits(mods), Ordering::Relaxed);
+        self.input_arming.arm(Instant::now());
+        HOOK_INPUT_HWND.store(self.hwnd.0 as isize, Ordering::Relaxed);
+        self.input_caret_on = true;
+        // SAFETY: these timer ids belong to this window; re-arming restarts
+        // them. Both live only while the row is armed.
+        unsafe {
+            SetTimer(Some(self.hwnd), INPUT_IDLE_TIMER_ID, INPUT_IDLE_MS, None);
+            SetTimer(
+                Some(self.hwnd),
+                INPUT_CARET_TIMER_ID,
+                design::ASSIST_CARET_MS,
+                None,
+            );
+        }
+        self.sync_assistant_view();
+    }
+
+    /// Let the row go. Returns `true` only when something actually changed,
+    /// so the caller knows whether to repaint. Nothing is logged here: the
+    /// reason is a key or a focus event, and the owner's rule (condition 5)
+    /// is that keys are never recorded anywhere.
+    #[cfg(feature = "assistant")]
+    fn disarm_assistant_input(&mut self, reason: DisarmReason) -> bool {
+        let changed = self.input_arming.disarm(reason);
+        if changed {
+            HOOK_INPUT_HWND.store(0, Ordering::Relaxed);
+            // SAFETY: the timer ids belong to this window.
+            unsafe {
+                let _ = KillTimer(Some(self.hwnd), INPUT_IDLE_TIMER_ID);
+                let _ = KillTimer(Some(self.hwnd), INPUT_CARET_TIMER_ID);
+            }
+            self.input_caret_on = false;
+            self.sync_assistant_view();
+        }
+        changed
+    }
+
+    /// The card closed or another activity took over: the field's text is
+    /// dropped with the card, exactly as the options note promises.
+    #[cfg(feature = "assistant")]
+    fn close_assistant_input(&mut self) {
+        self.disarm_assistant_input(DisarmReason::CardClosed);
+        if !self.assistant_input.text().is_empty() {
+            self.assistant_input.clear();
+            self.sync_assistant_view();
+        }
+    }
+
+    /// Rebuild the card's input row from the field — the field is the only
+    /// place the text exists.
+    #[cfg(feature = "assistant")]
+    fn sync_assistant_view(&mut self) {
+        let text = self.assistant_input.text().to_owned();
+        let caret = self.assistant_input.caret();
+        let selection = self.assistant_input.selection();
+        let armed = self.input_arming.is_armed();
+        if let Some(view) = self.view.main.as_mut() {
+            if let Body::Assistant(body) = &mut view.flyout.body {
+                body.text = text;
+                body.caret = caret;
+                body.selection = selection;
+                body.caret_on = armed && self.input_caret_on;
+                body.armed = armed;
+            }
+        }
+    }
+
+    /// One key the hook claimed. Translation happens here on the UI thread,
+    /// never in the hook, and the key itself is never stored or logged — it
+    /// either edits the field or leaves it as one `submit` line.
+    #[cfg(feature = "assistant")]
+    fn handle_input_key(&mut self, vk: u32, packed: u32) {
+        if !self.input_arming.is_armed() {
+            return; // stale message from a row that has already let go
+        }
+        let (mods, toggles, scancode) = assistant_input::unpack_key(packed);
+        // Any key buys another idle window; SetTimer restarts the one-shot.
+        self.input_arming.key(Instant::now());
+        // SAFETY: the timer id belongs to this window.
+        unsafe {
+            SetTimer(Some(self.hwnd), INPUT_IDLE_TIMER_ID, INPUT_IDLE_MS, None);
+        }
+        match assistant_input::classify(vk, mods) {
+            Some(Intent::Char) => {
+                if let Some(text) = self.translate_key(vk, scancode, mods, toggles) {
+                    self.assistant_input.apply(Edit::Insert(text));
+                }
+            }
+            Some(Intent::Edit(edit)) => {
+                self.assistant_input.apply(edit);
+            }
+            Some(Intent::Paste) => {
+                // Read on this thread (the clipboard can be busy), then put
+                // it through the one-line sanitizer. Unicode is kept.
+                if let Some(text) = crate::clipboard::capture::read_text() {
+                    let clean = assistant_input::sanitize_paste(&text);
+                    if !clean.is_empty() {
+                        self.assistant_input.apply(Edit::Insert(clean));
+                    }
+                }
+            }
+            Some(Intent::Submit) => self.submit_assistant_input(),
+            Some(Intent::Disarm) => {
+                // Esc: the field lets go and its text goes with it.
+                self.assistant_input.clear();
+                self.disarm_assistant_input(DisarmReason::Esc);
+            }
+            // The hook only posts keys `classify` claimed, so this cannot
+            // happen — kept exhaustive so a future intent is not swallowed.
+            None => {}
+        }
+        self.sync_assistant_view();
+    }
+
+    /// Enter: one `submit` line to the engine, then the field starts fresh.
+    /// The row stays armed — the user is still at the keyboard.
+    #[cfg(feature = "assistant")]
+    fn submit_assistant_input(&mut self) {
+        let text = self.assistant_input.text().trim().to_owned();
+        if text.is_empty() {
+            return;
+        }
+        self.input_submit_seq = self.input_submit_seq.wrapping_add(1);
+        if let Some(engine) = self.assistant.as_mut() {
+            engine.send(assistant::Outbound::Submit {
+                id: format!("i{}", self.input_submit_seq),
+                text,
+                source: "typed".to_owned(),
+            });
+        }
+        self.assistant_input.clear();
+    }
+
+    /// `ToUnicodeEx` with the row's own keyboard-state array and the layout
+    /// of the window that actually has focus. Dead keys come back as `<= 0`
+    /// and stay in this thread's state, so `´` then `e` still composes;
+    /// AltGr is just Control+Menu in the array, which is how the layout
+    /// expects Right Alt. Nothing is injected and the foreground app's
+    /// keyboard state is never touched (condition 4).
+    #[cfg(feature = "assistant")]
+    fn translate_key(
+        &self,
+        vk: u32,
+        scancode: u32,
+        mods: Modifiers,
+        toggles: u8,
+    ) -> Option<String> {
+        let state = assistant_input::key_state(mods, toggles);
+        // SAFETY: reading the foreground window's thread id; 0 asks for this
+        // thread's layout when there is no foreground window.
+        let layout = unsafe {
+            let foreground = GetForegroundWindow();
+            let thread = if foreground.0.is_null() {
+                0
+            } else {
+                GetWindowThreadProcessId(foreground, None)
+            };
+            GetKeyboardLayout(thread)
+        };
+        let mut buffer = [0u16; 8];
+        let capacity = buffer.len() as u32;
+        // SAFETY: `state` is the 256-byte array the API wants, `buffer` is
+        // writable and no single key can produce more than 8 UTF-16 units.
+        let written =
+            unsafe { ToUnicodeEx(vk, scancode, &state, &mut buffer, capacity, Some(layout)) };
+        if written <= 0 {
+            // 0: no character for this key. <0: a dead key — Windows keeps it
+            // in this thread's state and folds the next key into it.
+            return None;
+        }
+        Some(String::from_utf16_lossy(&buffer[..written as usize]))
     }
 
     // ------------------------------------------------------------ rail
@@ -6250,6 +6690,16 @@ impl Surface {
             Element::Rail(ActivityKind::Call) => text("Call"),
             Element::Rail(ActivityKind::Shelf) => text("Shelf"),
             Element::Rail(ActivityKind::Clipboard) => text("Clipboard"),
+            #[cfg(feature = "assistant")]
+            Element::Rail(ActivityKind::Assistant) => text("Assistant"),
+            // Step 5.3: the row explains itself. This string is also the UIA
+            // name the snapshot provider exposes for the node, so a screen
+            // reader hears the same words the pointer tooltip shows.
+            #[cfg(feature = "assistant")]
+            Element::AssistantInput => Some((
+                "Ask your PC".to_string(),
+                Some("Type your request; Enter sends it".to_string()),
+            )),
             Element::ClipFilter(filter) => text(filter.label()),
             Element::ClipPause => Some((
                 if self.clip.as_ref().is_some_and(ClipboardRuntime::is_paused) {
@@ -7207,6 +7657,11 @@ impl Surface {
         }
         self.flyout_phase = FlyoutPhase::Closing;
         self.flyout_started = now;
+        // Step 5.3: the card is going away — the row lets go at once (Esc,
+        // click outside, a shell flyout taking the foreground all land here)
+        // and its text is dropped with it.
+        #[cfg(feature = "assistant")]
+        self.close_assistant_input();
         self.hide_tip();
         self.clear_auto_close();
         self.sync_flyout_timer();
@@ -7224,6 +7679,9 @@ impl Surface {
         self.flyout_dx = 0.0;
         self.flyout_dy = 0.0;
         self.clear_auto_close();
+        // Step 5.3: belt and braces — the animation may have been skipped.
+        #[cfg(feature = "assistant")]
+        self.close_assistant_input();
         self.remove_mouse_hook();
         self.remove_keyboard_hook();
         crate::anchor::foreground_armed(false);
@@ -7948,6 +8406,19 @@ impl Surface {
                 a: 0.0,
             }));
             let render_target = self.context.cast()?;
+            // Step 5.3: while the input row is armed it owns the focus ring —
+            // that ring is what says "your keys are going here".
+            #[cfg(feature = "assistant")]
+            let focus = if self.input_arming.is_armed() {
+                Some(Element::AssistantInput)
+            } else {
+                self.rail_focus
+                    .map(|index| Element::Rail(design::RAIL_ORDER[index]))
+            };
+            #[cfg(not(feature = "assistant"))]
+            let focus = self
+                .rail_focus
+                .map(|index| Element::Rail(design::RAIL_ORDER[index]));
             let input = RenderInput {
                 view: &self.view,
                 theme: self.theme,
@@ -7967,9 +8438,7 @@ impl Surface {
                 body_dy: self.content_dy,
                 hover: self.hover,
                 pressed: self.pressed.map(|element| (element, 1.0)),
-                focus: self
-                    .rail_focus
-                    .map(|index| Element::Rail(design::RAIL_ORDER[index])),
+                focus,
                 hover_mix: self.hover_mix,
                 sheen: None,
                 // §6: the finished pill pulses amber for `TIMER_FLASHES`.

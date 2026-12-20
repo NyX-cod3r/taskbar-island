@@ -856,7 +856,9 @@ fn read_format(format: u32, cap: usize) -> Option<Vec<u8>> {
     Some(bytes)
 }
 
-fn read_text() -> Option<String> {
+/// The clipboard's plain-text payload as `String`. `pub(crate)` since Step
+/// 5.3: the assistant input row pastes through it (Ctrl+V, Option A).
+pub(crate) fn read_text() -> Option<String> {
     let format = CF_UNICODETEXT.0 as u32;
     // SAFETY: constant format id.
     if unsafe { IsClipboardFormatAvailable(format) }.is_err() {

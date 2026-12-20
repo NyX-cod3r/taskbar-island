@@ -2105,9 +2105,172 @@ impl Painter {
                 self.draw_timer_card(rt, input, view, timer, area, alpha, hits);
             }
         }
+        // Step 5.3: the assistant's typed-input card — header over the one
+        // line the user types into (Option A's self-drawn caret).
+        #[cfg(feature = "assistant")]
+        if let Body::Assistant(assist) = &view.body {
+            let alpha = top_alpha.min(body_alpha);
+            if alpha > 0.002 {
+                let area = Self::card_root(fly, input.top_dy);
+                self.draw_assistant_card(rt, input, assist, area, alpha, hits);
+            }
+        }
         // Every body has its own branch above — v0.11 §1 gave each card the
         // shared `card_root()` and §3 the timer the last reason to share the
         // old header + gap + body shell, so there is no generic shell left.
+    }
+
+    /// Step 5.3 (Option A): the assistant card's own layout — a header line
+    /// and the single-line input row. Nothing here reads the keyboard; the
+    /// row only shows what `activities::assistant_input` already holds, and
+    /// the caret blinks on the card's own 800 ms cadence while the hook is
+    /// consuming keys for it.
+    #[cfg(feature = "assistant")]
+    fn draw_assistant_card(
+        &mut self,
+        rt: &ID2D1RenderTarget,
+        input: &RenderInput<'_>,
+        body: &crate::view::AssistantBody,
+        rect: RectD,
+        alpha: f32,
+        hits: &mut HitMap,
+    ) {
+        let theme = input.theme;
+        // Header: title left, the honest scope note right-aligned on the
+        // same line (the engine is this machine's own host process).
+        self.text(
+            rt,
+            "Assistant",
+            RectD::new(rect.x, rect.y, rect.w * 0.55, design::LINE_FLY_TITLE),
+            design::FONT_FLY_TITLE,
+            600,
+            0,
+            design::LINE_FLY_TITLE,
+            theme.text_primary().with_alpha(alpha),
+            true,
+        );
+        self.text(
+            rt,
+            design::ASSIST_SCOPE,
+            RectD::new(
+                rect.x + rect.w * 0.45,
+                rect.y,
+                rect.w * 0.55,
+                design::LINE_FLY_TITLE,
+            ),
+            design::FONT_FLY_SUBTITLE,
+            400,
+            2,
+            design::LINE_FLY_TITLE,
+            theme.text_secondary().with_alpha(alpha),
+            true,
+        );
+
+        let row = RectD::new(
+            rect.x,
+            rect.y + design::LINE_FLY_TITLE + design::ASSIST_HEADER_GAP,
+            rect.w,
+            design::ASSIST_INPUT_H,
+        );
+        // The plate brightens while the hook is consuming for this row, so
+        // "your keys are going here" is visible without a focus model.
+        let fill = if body.armed {
+            theme.card_button_hover()
+        } else {
+            theme.card_button()
+        };
+        self.fill_round(rt, row, design::ASSIST_INPUT_R, fill.with_alpha(alpha));
+
+        let inner = RectD::new(
+            row.x + design::ASSIST_INPUT_PAD,
+            row.y,
+            row.w - design::ASSIST_INPUT_PAD * 2.0,
+            row.h,
+        );
+        let caret_x = if body.text.is_empty() {
+            // Placeholder until the first key; the caret still shows at the
+            // left edge once the row is armed.
+            self.text(
+                rt,
+                "Ask your PC",
+                inner,
+                design::FONT_ASSIST_INPUT,
+                400,
+                0,
+                design::LINE_ASSIST_INPUT,
+                theme.text_secondary().with_alpha(alpha),
+                true,
+            );
+            inner.x
+        } else {
+            // Selection tint first, so the text lands on top of it.
+            if let Some((start, end)) = body.selection {
+                let x0 = inner.x
+                    + self.measure(
+                        rt,
+                        &body.text[..start],
+                        design::FONT_ASSIST_INPUT,
+                        400,
+                        design::LINE_ASSIST_INPUT,
+                    );
+                let x1 = inner.x
+                    + self.measure(
+                        rt,
+                        &body.text[..end],
+                        design::FONT_ASSIST_INPUT,
+                        400,
+                        design::LINE_ASSIST_INPUT,
+                    );
+                self.fill_rect(
+                    rt,
+                    RectD::new(x0, row.y + 4.0, (x1 - x0).max(1.0), row.h - 8.0),
+                    theme.accent.set_alpha(0.35 * alpha),
+                );
+            }
+            self.text(
+                rt,
+                &body.text,
+                inner,
+                design::FONT_ASSIST_INPUT,
+                400,
+                0,
+                design::LINE_ASSIST_INPUT,
+                theme.text_primary().with_alpha(alpha),
+                true,
+            );
+            inner.x
+                + self.measure(
+                    rt,
+                    &body.text[..body.caret],
+                    design::FONT_ASSIST_INPUT,
+                    400,
+                    design::LINE_ASSIST_INPUT,
+                )
+        };
+        // The caret never runs past the row's right padding.
+        let cx = caret_x.clamp(inner.x, inner.x + inner.w - design::ASSIST_CARET_W);
+        if body.armed && body.caret_on {
+            let top = row.y + (row.h - design::LINE_ASSIST_INPUT) * 0.5;
+            let bottom = top + design::LINE_ASSIST_INPUT;
+            if let Ok(style) = self.solid_style(rt) {
+                if let Ok(brush) = self.brush(rt, theme.text_primary().with_alpha(alpha)) {
+                    // SAFETY: ordinary stroke with a live brush and style.
+                    unsafe {
+                        rt.DrawLine(
+                            Vector2::new(cx, top),
+                            Vector2::new(cx, bottom),
+                            &brush,
+                            design::ASSIST_CARET_W,
+                            &style,
+                        );
+                    }
+                }
+            }
+        }
+        // Clicking the row arms the hook (Option A's explicit arming rule).
+        if alpha > 0.15 {
+            hits.add(Element::AssistantInput, row, design::ASSIST_INPUT_R);
+        }
     }
 
     /// Clipboard history card.  This deliberately mirrors the shelf's

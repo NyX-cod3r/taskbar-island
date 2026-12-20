@@ -910,6 +910,31 @@ pub const LINE_CALL_DEVICE: f32 = 17.0;
 pub const FONT_CALL_META: f32 = 11.0;
 pub const LINE_CALL_META: f32 = 14.0;
 
+// ------------------------------------------- assistant card (step 5.3, Option A)
+/// The one-line input row: its height, corner radius and inner padding.
+#[cfg(feature = "assistant")]
+pub const ASSIST_INPUT_H: f32 = 40.0;
+#[cfg(feature = "assistant")]
+pub const ASSIST_INPUT_R: f32 = 6.0;
+#[cfg(feature = "assistant")]
+pub const ASSIST_INPUT_PAD: f32 = 10.0;
+/// Gap between the header line and the input row.
+#[cfg(feature = "assistant")]
+pub const ASSIST_HEADER_GAP: f32 = 10.0;
+/// Row text (design 16 px x 0.8) and its line box; the caret spans it.
+#[cfg(feature = "assistant")]
+pub const FONT_ASSIST_INPUT: f32 = 12.8;
+#[cfg(feature = "assistant")]
+pub const LINE_ASSIST_INPUT: f32 = 17.0;
+/// Self-drawn caret stroke, and the blink cadence the owner approved.
+#[cfg(feature = "assistant")]
+pub const ASSIST_CARET_W: f32 = 1.4;
+#[cfg(feature = "assistant")]
+pub const ASSIST_CARET_MS: u32 = 800;
+/// The engine host is local: this is what the header's right-hand note says.
+#[cfg(feature = "assistant")]
+pub const ASSIST_SCOPE: &str = "On this PC";
+
 // ------------------------------------------------------------ activity ids
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ActivityKind {

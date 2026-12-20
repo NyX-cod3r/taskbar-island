@@ -7,6 +7,8 @@ pub mod callsrc;
 // Pure call-domain seams: state machine, providers, masking.
 #[cfg(feature = "assistant")]
 pub mod assistant;
+#[cfg(feature = "assistant")]
+pub mod assistant_input;
 #[allow(dead_code)]
 pub mod call_state;
 pub mod media;

@@ -168,6 +168,11 @@ pub enum Element {
     ClipDelete(u64),
     ClipScrollbar,
     Rail(ActivityKind),
+    /// Step 5.3: the assistant card's one-line text row. Clicking it arms the
+    /// scoped key hook (Option A), so the card opened for reading never eats
+    /// a keystroke.
+    #[cfg(feature = "assistant")]
+    AssistantInput,
     /// §3: the paused notice card's primary button — opens the Windows
     /// taskbar settings page (`ms-settings:taskbar`).
     NoticeSettings,
@@ -990,6 +995,28 @@ pub enum Body {
     Timer(TimerBody),
     Clipboard(ClipboardBody),
     Convert(ConvertBody),
+    /// Step 5.3: the assistant's typed-input card (Option A). The text and
+    /// caret are plain data — the hook never sees this struct, and the only
+    /// copy of the text that leaves the island is the `submit` message.
+    #[cfg(feature = "assistant")]
+    Assistant(AssistantBody),
+}
+
+/// Step 5.3: what the assistant input row shows. `text`/`caret` come from
+/// `activities::assistant_input::TextInput` through the surface; `armed`
+/// says whether the key hook is currently consuming for this row.
+#[cfg(feature = "assistant")]
+#[derive(Debug, Clone)]
+pub struct AssistantBody {
+    pub text: String,
+    /// Byte offset of the caret inside `text` (always a char boundary).
+    pub caret: usize,
+    /// Selected byte range, `(start, end)`.
+    pub selection: Option<(usize, usize)>,
+    /// Blink phase of the self-drawn caret (800 ms cadence).
+    pub caret_on: bool,
+    /// The hook is consuming keys for this row right now.
+    pub armed: bool,
 }
 
 #[derive(Debug, Clone)]
