@@ -603,6 +603,11 @@ struct Surface {
     /// launching the island.
     #[cfg(feature = "assistant")]
     assistant: Option<Assistant>,
+    /// Step 5.4: the last pill picture the engine reported. `None` (no
+    /// connection) and `Some(Idle)` are the same resting pill, so an engine
+    /// that is doing nothing costs the pill nothing.
+    #[cfg(feature = "assistant")]
+    assistant_state: Option<assistant::EngineState>,
     /// Step 5.3 (Option A): the typed field itself, held behind
     /// `assistant_input::TextInput` so a real `EDIT` control (option B) can
     /// replace it later without touching the hook or the card. The text
@@ -2093,6 +2098,14 @@ extern "system" fn wnd_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LP
                                 // card (spec: clicking the call pill opens the
                                 // Call card).
                                 surface.hide_tip();
+                                // Step 5.4: a click on the assistant's pill is
+                                // a user ask, so it may start the engine (the
+                                // rail path already does this in
+                                // `activate_rail`).
+                                #[cfg(feature = "assistant")]
+                                if over.kind == ActivityKind::Assistant {
+                                    surface.ensure_assistant_connected();
+                                }
                                 let now = Instant::now();
                                 if surface.flyout_open && surface.flyout_phase == FlyoutPhase::Open
                                 {
@@ -2615,9 +2628,10 @@ extern "system" fn wnd_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LP
             });
             LRESULT(0)
         }
-        // Step 5.2: everything the assistant engine worker queued. Only the
-        // connection outcomes are acted on here; the card (Step 5.5) consumes
-        // the rest, which are parsed now so the protocol is exercised whole.
+        // Step 5.2/5.4: everything the assistant engine worker queued. The
+        // connection outcomes and the pill picture are acted on here; the
+        // card (Step 5.5) consumes the rest, which are parsed now so the
+        // protocol is exercised whole.
         #[cfg(feature = "assistant")]
         assistant::WM_APP_ASSISTANT => {
             with_surface(|surface| {
@@ -2626,16 +2640,30 @@ extern "system" fn wnd_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LP
                     None => return,
                 };
                 let mut over = false;
+                let mut changed = false;
                 for event in events {
                     match event {
                         assistant::Event::Ready => crate::log::log("assistant: ready"),
                         assistant::Event::State(state) => {
                             crate::log::log(&format!("assistant.state: {}", state.as_str()));
+                            changed |= surface.assistant_state != Some(state);
+                            surface.assistant_state = Some(state);
                         }
-                        assistant::Event::Say { .. }
-                        | assistant::Event::Done { .. }
-                        | assistant::Event::Error { .. }
-                        | assistant::Event::Choose { .. }
+                        assistant::Event::Say { .. } => {}
+                        // Step 5.4: a finished turn is the green check, a
+                        // failed one the amber "Failed" pill. The engine's
+                        // next `state` replaces both.
+                        assistant::Event::Done { .. } => {
+                            changed |=
+                                surface.assistant_state != Some(assistant::EngineState::Done);
+                            surface.assistant_state = Some(assistant::EngineState::Done);
+                        }
+                        assistant::Event::Error { .. } => {
+                            changed |=
+                                surface.assistant_state != Some(assistant::EngineState::Error);
+                            surface.assistant_state = Some(assistant::EngineState::Error);
+                        }
+                        assistant::Event::Choose { .. }
                         | assistant::Event::Confirm { .. }
                         | assistant::Event::History(_) => {}
                         // Nothing is left to write to: drop the connection so
@@ -2652,6 +2680,18 @@ extern "system" fn wnd_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LP
                 }
                 if over {
                     surface.assistant = None;
+                    // Back to the resting pill: a dead engine shows nothing.
+                    changed |= surface.assistant_state.take().is_some();
+                }
+                if changed {
+                    // One re-resolve per batch: the pill picture, its wave
+                    // and the tick cadence all follow the new state.
+                    let now = Instant::now();
+                    surface.refresh(now);
+                    surface.sync_tick_timer();
+                    unsafe {
+                        let _ = PostMessageW(Some(hwnd), WM_PAINT, WPARAM(0), LPARAM(0));
+                    }
                 }
             });
             LRESULT(0)
@@ -3323,6 +3363,8 @@ impl Surface {
             media_tx,
             #[cfg(feature = "assistant")]
             assistant: None,
+            #[cfg(feature = "assistant")]
+            assistant_state: None,
             #[cfg(feature = "assistant")]
             assistant_input: Box::new(assistant_input::BufferedInput::new()),
             #[cfg(feature = "assistant")]
@@ -4522,6 +4564,13 @@ impl Surface {
         if self.media_snapshot.is_some() {
             states.push(PillState::Music);
         }
+        // Step 5.4: the engine only claims the pill while it is doing
+        // something (listening/thinking/working) or has just finished; at
+        // rest it claims nothing, exactly as the priority table says.
+        #[cfg(feature = "assistant")]
+        if assistant::pill_spec_of(self.assistant_state).claims {
+            states.push(PillState::Assistant);
+        }
         let main_kind = self.view.main.as_ref().map(|view| view.kind);
         let winner = pill_winner(&states);
         // A call and the 2 s clipboard pop always interrupt; any other winner
@@ -4578,7 +4627,43 @@ impl Surface {
                     art: snapshot.art.clone(),
                 })
             }
+            // Step 5.4: only a working/finished/failed engine gets here —
+            // `sync_pill_override` already filtered on `PillSpec::claims`.
+            #[cfg(feature = "assistant")]
+            ActivityKind::Assistant => Some(self.assistant_pill()),
             _ => None,
+        }
+    }
+
+    /// Step 5.4: the compact assistant pill for the engine's current state.
+    /// Rest is the design's "Ask your PC"; a working phase carries a
+    /// travelling wave under the words, a finished turn the green check, a
+    /// failed one an amber tile. The picture comes from one pure function
+    /// (`assistant::pill_spec_of`), so the card and the override can never
+    /// disagree about what the pill shows.
+    #[cfg(feature = "assistant")]
+    fn assistant_pill(&self) -> PillView {
+        let spec = assistant::pill_spec_of(self.assistant_state);
+        PillView {
+            icon: if spec.done {
+                IconId::Check
+            } else {
+                IconId::RailAssistant
+            },
+            tile: TileView::colored(if spec.done {
+                design::ASSIST_DONE_GREEN
+            } else if spec.failed {
+                design::ASSIST_ERROR_AMBER
+            } else {
+                design::RAIL_ASSISTANT
+            }),
+            label: "Assistant".into(),
+            value: spec.value.into(),
+            // The wave needs a fraction to size its track; the assistant's
+            // line always spans the words, so it is full.
+            progress: spec.wave.then_some(1.0),
+            kind: PillKind::Normal,
+            art: None,
         }
     }
 
@@ -5691,6 +5776,18 @@ impl Surface {
         });
     }
 
+    /// Step 5.2/5.4: start the engine the first time the user actually asks
+    /// for the assistant — the rail button, its Enter key, or a click on its
+    /// pill. Never from a background `refresh`: a dead engine stays dead
+    /// until the user asks again, so a broken host cannot loop.
+    #[cfg(feature = "assistant")]
+    fn ensure_assistant_connected(&mut self) {
+        if self.assistant.is_none() {
+            crate::log::log("assistant: connecting to the engine");
+            self.assistant = Some(Assistant::start(self.hwnd));
+        }
+    }
+
     /// Step 5.3: the assistant card. The body is only the input row for now
     /// (history and the chips land with Step 5.5) — built straight from the
     /// field, so the row can never disagree with what is actually typed.
@@ -5702,18 +5799,13 @@ impl Surface {
         let selection = self.assistant_input.selection();
         let armed = self.input_arming.is_armed();
         let caret_on = armed && self.input_caret_on;
+        // The pill follows the engine's state (rest / wave / green check),
+        // so the open card and the resting pill always say the same thing.
+        let pill = self.assistant_pill();
         self.view.main = Some(ActivityView {
             kind: ActivityKind::Assistant,
             accent,
-            pill: PillView {
-                icon: IconId::RailAssistant,
-                tile: TileView::colored(accent),
-                label: "Assistant".into(),
-                value: "Ask your PC".into(),
-                progress: None,
-                kind: PillKind::Normal,
-                art: None,
-            },
+            pill,
             flyout: FlyoutView {
                 kind: ActivityKind::Assistant,
                 leading: Leading::Glyph {
@@ -5936,6 +6028,17 @@ impl Surface {
         crate::log::log(&format!("timer.start: {seconds}s"));
     }
 
+    /// The activity whose pill is actually on screen: a live override (call,
+    /// timer alert, clipboard pop, engine) wins over the open card's own.
+    #[cfg(feature = "assistant")]
+    fn drawn_pill_kind(&self) -> Option<ActivityKind> {
+        self.view
+            .pill_override
+            .as_ref()
+            .map(|over| over.kind)
+            .or_else(|| self.view.main.as_ref().map(|view| view.kind))
+    }
+
     /// True while the on-screen pill (or its card) carries a travelling wave:
     /// music that is playing, or a countdown that is running. The timer also
     /// animates while it flattens after a pause and while the finished pill
@@ -5944,6 +6047,15 @@ impl Surface {
     /// open (§4), so it is checked first.
     fn wave_animating(&self) -> bool {
         if self.call_machine.state.phase == CallPhase::Incoming {
+            return true;
+        }
+        // Step 5.4: the engine's wave runs whichever card is open, because
+        // the assistant's pill can be the one on screen (it wins the slot at
+        // working/done priority). It dies the moment the engine goes idle.
+        #[cfg(feature = "assistant")]
+        if self.drawn_pill_kind() == Some(ActivityKind::Assistant)
+            && assistant::pill_spec_of(self.assistant_state).wave
+        {
             return true;
         }
         match self.view.main.as_ref().map(|view| view.kind) {
@@ -6389,6 +6501,13 @@ impl Surface {
         if text.is_empty() {
             return;
         }
+        // Nothing to send to: keep the line instead of swallowing it. The
+        // next click that starts the engine sends it (no key or text is ever
+        // written to the log — only this reason).
+        if self.assistant.is_none() {
+            crate::log::log("assistant: submit waiting, no connection");
+            return;
+        }
         self.input_submit_seq = self.input_submit_seq.wrapping_add(1);
         if let Some(engine) = self.assistant.as_mut() {
             engine.send(assistant::Outbound::Submit {
@@ -6475,9 +6594,8 @@ impl Surface {
         // "engine not found" is the retry that state offers, because the
         // WM_APP_ASSISTANT handler has already dropped the dead connection.
         #[cfg(feature = "assistant")]
-        if kind == ActivityKind::Assistant && self.assistant.is_none() {
-            crate::log::log("assistant: connecting to the engine");
-            self.assistant = Some(Assistant::start(self.hwnd));
+        if kind == ActivityKind::Assistant {
+            self.ensure_assistant_connected();
         }
         let current = self
             .rail_current
@@ -8470,26 +8588,44 @@ impl Surface {
                     },
                     _ => None,
                 },
-                pill_wave: match self.view.main.as_ref().map(|view| view.kind) {
-                    Some(ActivityKind::Music) => Some(WaveVisual {
-                        phase: self.wave_phase,
-                        amplitude: if self
-                            .media_snapshot
-                            .as_ref()
-                            .map(|snapshot| snapshot.playing)
-                            .unwrap_or(false)
-                        {
-                            design::PILL_WAVE_AMP
-                        } else {
-                            design::PILL_WAVE_AMP * design::WAVE_FLAT
-                        },
-                    }),
-                    Some(ActivityKind::Timer) => Some(WaveVisual {
-                        phase: self.wave_phase,
-                        // §6: a pause eases the pill wave flat too.
-                        amplitude: design::PILL_WAVE_AMP * self.timer_flat(),
-                    }),
-                    _ => None,
+                pill_wave: {
+                    // Step 5.4: the wave belongs to the pill that is drawn.
+                    // The assistant's can be that pill while another card is
+                    // open (it wins the slot at working/done priority), so it
+                    // is checked against the drawn pill, not the card.
+                    #[cfg(feature = "assistant")]
+                    let assistant_wave = self.drawn_pill_kind() == Some(ActivityKind::Assistant)
+                        && assistant::pill_spec_of(self.assistant_state).wave;
+                    #[cfg(not(feature = "assistant"))]
+                    let assistant_wave = false;
+                    if assistant_wave {
+                        Some(WaveVisual {
+                            phase: self.wave_phase,
+                            amplitude: design::PILL_WAVE_AMP,
+                        })
+                    } else {
+                        match self.view.main.as_ref().map(|view| view.kind) {
+                            Some(ActivityKind::Music) => Some(WaveVisual {
+                                phase: self.wave_phase,
+                                amplitude: if self
+                                    .media_snapshot
+                                    .as_ref()
+                                    .map(|snapshot| snapshot.playing)
+                                    .unwrap_or(false)
+                                {
+                                    design::PILL_WAVE_AMP
+                                } else {
+                                    design::PILL_WAVE_AMP * design::WAVE_FLAT
+                                },
+                            }),
+                            Some(ActivityKind::Timer) => Some(WaveVisual {
+                                phase: self.wave_phase,
+                                // §6: a pause eases the pill wave flat too.
+                                amplitude: design::PILL_WAVE_AMP * self.timer_flat(),
+                            }),
+                            _ => None,
+                        }
+                    }
                 },
                 icon_swap: None,
                 rail_current: self.rail_current,

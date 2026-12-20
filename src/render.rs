@@ -1208,8 +1208,16 @@ impl Painter {
             design::PILL_TILE,
         );
         // Music and timer carry a travelling wave. Its baseline sits on the
-        // icon's bottom edge, so the crests have the space below it.
-        let wavy = matches!(pill.icon, IconId::Music | IconId::Clock) && pill.progress.is_some();
+        // icon's bottom edge, so the crests have the space below it. Step
+        // 5.4: the assistant waves the same way while the engine works.
+        #[cfg(not(feature = "assistant"))]
+        let wavy_icon = matches!(pill.icon, IconId::Music | IconId::Clock);
+        #[cfg(feature = "assistant")]
+        let wavy_icon = matches!(
+            pill.icon,
+            IconId::Music | IconId::Clock | IconId::RailAssistant
+        );
+        let wavy = wavy_icon && pill.progress.is_some();
         let text_dy = if wavy { design::PILL_TEXT_DY } else { 0.0 };
 
         // Bottom progress line, clipped to the pill's rounded shape. On the

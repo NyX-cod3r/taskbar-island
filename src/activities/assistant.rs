@@ -126,6 +126,83 @@ impl EngineState {
             EngineState::Error => "error",
         }
     }
+
+    /// Step 5.4: what the compact pill shows for this state (design: rest
+    /// with "Ask your PC", a wave while the engine works, a green check on
+    /// done). Pure, so the whole state -> picture rule is unit-testable.
+    pub fn pill_spec(self) -> PillSpec {
+        match self {
+            EngineState::Idle => PillSpec::REST,
+            EngineState::Listening => PillSpec {
+                value: "Listening",
+                wave: true,
+                claims: true,
+                done: false,
+                failed: false,
+            },
+            EngineState::Thinking => PillSpec {
+                value: "Thinking",
+                wave: true,
+                claims: true,
+                done: false,
+                failed: false,
+            },
+            EngineState::Working => PillSpec {
+                value: "Working",
+                wave: true,
+                claims: true,
+                done: false,
+                failed: false,
+            },
+            EngineState::Done => PillSpec {
+                value: "Done",
+                wave: false,
+                claims: true,
+                done: true,
+                failed: false,
+            },
+            EngineState::Error => PillSpec {
+                value: "Failed",
+                wave: false,
+                claims: true,
+                done: false,
+                failed: true,
+            },
+        }
+    }
+}
+
+/// One picture the assistant pill can be in. `None` (never connected) and
+/// `Idle` are the same rest state, so the pill costs nothing at rest: it only
+/// competes for the pill slot when the engine is actually doing something.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct PillSpec {
+    /// Right-aligned value text (`""` keeps the label alone).
+    pub value: &'static str,
+    /// A travelling wave runs under the words.
+    pub wave: bool,
+    /// The pill claims a slot in `state::pill_priority`.
+    pub claims: bool,
+    /// Green check tile instead of the assistant glyph.
+    pub done: bool,
+    /// Amber tile: the turn failed.
+    pub failed: bool,
+}
+
+impl PillSpec {
+    /// The resting pill: no claim, no wave, "Ask your PC".
+    pub const REST: PillSpec = PillSpec {
+        value: "Ask your PC",
+        wave: false,
+        claims: false,
+        done: false,
+        failed: false,
+    };
+}
+
+/// The pill for an engine state that may not exist yet (no connection).
+pub fn pill_spec_of(state: Option<EngineState>) -> PillSpec {
+    state.map_or(PillSpec::REST, EngineState::pill_spec)
 }
 
 /// One row of a `choose` list.
@@ -870,6 +947,49 @@ mod tests {
             std::process::id(),
             SEQUENCE.fetch_add(1, Ordering::Relaxed)
         )
+    }
+
+    /// Step 5.4: the compact pill's picture for every state the engine can
+    /// report, plus the two "no engine yet" cases.
+    #[test]
+    fn pill_spec_covers_every_engine_state() {
+        // No connection and Idle are the same resting pill: it claims
+        // nothing, so an idle engine can never steal the pill from music.
+        assert_eq!(pill_spec_of(None), PillSpec::REST);
+        assert_eq!(pill_spec_of(Some(EngineState::Idle)), PillSpec::REST);
+        assert_eq!(PillSpec::REST.value, "Ask your PC");
+        let rest = pill_spec_of(None);
+        assert!(!rest.claims && !rest.wave && !rest.done && !rest.failed);
+
+        // Every phase that is actually doing something waves and claims it.
+        for state in [
+            EngineState::Listening,
+            EngineState::Thinking,
+            EngineState::Working,
+        ] {
+            let spec = pill_spec_of(Some(state));
+            assert!(spec.claims, "{state:?} must claim the pill");
+            assert!(spec.wave, "{state:?} must wave");
+            assert!(!spec.done && !spec.failed);
+            assert!(!spec.value.is_empty());
+        }
+
+        // Done swaps in the green check and stops waving...
+        let done = pill_spec_of(Some(EngineState::Done));
+        assert_eq!(
+            done,
+            PillSpec {
+                value: "Done",
+                wave: false,
+                claims: true,
+                done: true,
+                failed: false,
+            }
+        );
+        // ...and a failed turn is honest about it.
+        let failed = pill_spec_of(Some(EngineState::Error));
+        assert!(failed.claims && failed.failed && !failed.done && !failed.wave);
+        assert_eq!(failed.value, "Failed");
     }
 
     /// Tests never have a window to post to; the events arrive by channel.

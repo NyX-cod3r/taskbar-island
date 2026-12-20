@@ -934,6 +934,13 @@ pub const ASSIST_CARET_MS: u32 = 800;
 /// The engine host is local: this is what the header's right-hand note says.
 #[cfg(feature = "assistant")]
 pub const ASSIST_SCOPE: &str = "On this PC";
+/// Step 5.4: the pill's two non-violet tiles — the green check once a turn
+/// finishes (the shell's own success green, same as an answered call) and
+/// amber when it fails. Both are aliases, so the palette stays one source.
+#[cfg(feature = "assistant")]
+pub const ASSIST_DONE_GREEN: Color = CALL_GREEN;
+#[cfg(feature = "assistant")]
+pub const ASSIST_ERROR_AMBER: Color = TIMER_AMBER;
 
 // ------------------------------------------------------------ activity ids
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
