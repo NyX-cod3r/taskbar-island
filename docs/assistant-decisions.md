@@ -118,11 +118,38 @@ Proposed AGENTS.md clarifications also go here (never edit AGENTS.md directly).
   the `On this PC` scope note itself, then the input row: plate tinted while
   armed, placeholder `Ask your PC`, selection tint, and a 1.4 DIP caret that
   blinks at 800 ms only while armed.
+- **Pill states (5.4):** one pure `assistant::PillSpec` decides the picture,
+  so the card's pill and the override can never disagree. Rest (`None` or
+  `Idle`) = "Ask your PC" and **no claim** on the pill; `Listening`/
+  `Thinking`/`Working` = the value word plus a travelling wave and a claim;
+  `Done` = green check (`ASSIST_DONE_GREEN`, the shell's own success green);
+  `Error` = amber `ASSIST_ERROR_AMBER` "Failed". Claiming goes through the
+  existing `PillState::Assistant` (rank 2), so a call or a finished timer
+  still interrupts it and it still beats clipboard/music.
+- **The wave belongs to the drawn pill (5.4):** `wave_animating`/`pill_wave`
+  read `drawn_pill_kind()` (override first, card second), because the
+  assistant's pill can be on screen while another card is open. The music and
+  timer arms keep their old card-keyed behaviour, so the default build's
+  wave is byte-identical. The 80 ms tick lives only while a wave is drawn and
+  is killed the moment the engine goes idle (0 % CPU at rest).
+- **Rim light (5.4): dropped.** Direct2D has no conic gradient, the design
+  marks it optional, and at 50 DIP of pill height a rotating gradient brush
+  on a stroked rounded rectangle is the kind of thing that reads as cheap.
+  The wave and the check already carry the state. Revisit only if the owner
+  asks; the screenshot of the final pill is still owed with 5.6.
+- **Lazy connect covers the pill too (5.4):** `ensure_assistant_connected()`
+  runs on the rail click and on a click of the assistant's own pill (which
+  pins without `activate_rail`). It is deliberately **not** called from
+  `refresh`: a `Disconnected`/`EngineNotFound` batch drops the connection and
+  a background re-resolve must not immediately restart it, or a broken host
+  would reconnect forever. The retry stays a user click.
+- **A submit with no connection keeps its line (5.4):** Enter with the engine
+  unreachable logs the reason (never the text) and leaves the buffer alone,
+  so the retry does not eat what was typed.
 
 ## Pending
 
-- **Rim light** (5.4): Direct2D has no conic gradient; plan is a rotating gradient
-  brush on a stroked rounded rectangle. If it looks cheap, drop it and keep only the
-  icon wave. Record the final choice and screenshot here after 5.4.
 - **Rail before/after screenshots** (5.1 finding): owed with the feature build running
   from the worktree; gate the user if the geometry looks wrong.
+- **Idle CPU + RAM, both builds** (5.4/5.6): owed with the same feature build
+  run; the resting pill's 80 ms tick must measure as no timer at all.

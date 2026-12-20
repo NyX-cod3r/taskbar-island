@@ -155,6 +155,51 @@ back-channel to `Surface`, which owns the field:
 
 ## 5.4 Pill states (pending)
 
+## 5.4 Pill states (code done; live checks owed)
+
+What landed:
+
+- `assistant::PillSpec` + `EngineState::pill_spec()` / `pill_spec_of(None)`:
+  one pure function maps every engine state to the pill's picture — rest
+  ("Ask your PC", claims nothing), `Listening`/`Thinking`/`Working` (wave +
+  claim), `Done` (green check + claim), `Error` (amber "Failed" + claim).
+  `None` (no connection) and `Idle` are the same rest state, so an idle
+  engine can never steal the pill from music. Pinned by
+  `pill_spec_covers_every_engine_state`.
+- `window.rs`: `Surface::assistant_state` is updated from `Event::State`,
+  `Event::Done`, `Event::Error` and cleared on disconnect; one `refresh` +
+  `sync_tick_timer` per changed batch. `sync_pill_override` pushes
+  `PillState::Assistant` only when the spec says `claims`, `pill_for` builds
+  it through `Surface::assistant_pill`, and `show_assistant` uses the same
+  builder, so card and override cannot drift. `wave_animating` and
+  `pill_wave` key off the **drawn** pill (`drawn_pill_kind`), so the wave
+  belongs to whichever pill is on screen; the 80 ms tick dies with the wave.
+- `render.rs`: `wavy` now includes `IconId::RailAssistant`, so the assistant
+  reuses the music/timer wave (same baseline on the tile's bottom edge).
+- Lazy connect extended: `ensure_assistant_connected()` is called from the
+  rail click **and** from a click on the assistant's own pill (which pins
+  without going through the rail). It is never called from `refresh`, so a
+  dead engine stays dead until the user asks again.
+- `submit_assistant_input` keeps the typed line when there is no connection
+  (it only logs the reason, never the text).
+
+Gates (this worktree, WinLibs PATH prefix):
+
+- `cargo test` **371 passed / 0 failed / 2 ignored** — unchanged.
+- `cargo test --features assistant` **394 passed / 0 failed / 2 ignored** (+1).
+- `cargo clippy --all-targets -- -D warnings` clean in **both** configs.
+- `cargo fmt --all --check` clean; offline audit `offline::tests` **3/3**.
+
+**Rim light: not implemented.** The design marks it optional and the wave +
+check already carry the state; a rotating gradient brush on a stroked rounded
+rectangle risks looking cheap at 50 DIP of pill height, and the brief allows
+dropping it. Recorded as the final 5.4 choice — say the word and it goes in.
+
+Verified on this PC: the compile/test/clippy/fmt/audit gates above.
+Not run here: the wave/check seen on the real pill, the idle CPU/RAM of both
+builds, and the rail before/after screenshots — owed with the feature build
+launched from this worktree (5.6).
+
 ## 5.5 Assistant card and history (pending)
 
 ## 5.6 Verification (pending)
