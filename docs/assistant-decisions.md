@@ -149,7 +149,11 @@ Proposed AGENTS.md clarifications also go here (never edit AGENTS.md directly).
 
 ## Pending
 
-- **Rail before/after screenshots** (5.1 finding): owed with the feature build running
-  from the worktree; gate the user if the geometry looks wrong.
-- **Idle CPU + RAM, both builds** (5.4/5.6): owed with the same feature build
-  run; the resting pill's 80 ms tick must measure as no timer at all.
+- **Wave/check seen on a real turn** (5.4): the pure mapping and the render
+  path are tested and the pill screenshots are captured, but no live engine
+  turn has driven the wave or the green check on the actual pill — owed with
+  5.6 (the feature build runs only from this worktree).
+- **Rail before/after screenshots + idle CPU/RAM both builds** (5.1/5.4):
+  **done** — `target\soak\assistant-5.4\before` vs `after` (6 buttons in the
+  after set, card geometry byte-identical), default 0 ms/10 s + 80.5 MB WS,
+  feature ≈0–3 ms/s + 90.8 MB WS with no steady tick.

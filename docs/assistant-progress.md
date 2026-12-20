@@ -195,10 +195,21 @@ check already carry the state; a rotating gradient brush on a stroked rounded
 rectangle risks looking cheap at 50 DIP of pill height, and the brief allows
 dropping it. Recorded as the final 5.4 choice — say the word and it goes in.
 
-Verified on this PC: the compile/test/clippy/fmt/audit gates above.
-Not run here: the wave/check seen on the real pill, the idle CPU/RAM of both
-builds, and the rail before/after screenshots — owed with the feature build
-launched from this worktree (5.6).
+Verified on this PC: the compile/test/clippy/fmt/audit gates above, plus the
+first live pass with the feature release build launched from this worktree:
+
+- **Rail screenshots**: `target\soak\assistant-5.4\before\` (installed default
+  build, 5 buttons) and `...\after\` (feature build, 6 — the assistant glyph
+  sits sixth) via `tools\tests\ui-smoke.ps1`, 13 shots each. Card geometry
+  identical between the two runs (same 690x437 at (1064,798) for every card),
+  so the default build's geometry did not move. `05-timer-dark.png` in each
+  folder is the comparison pair.
+- **Idle CPU/RAM, settled**: default build **0 ms / 10 s**, WS 80.5 MB,
+  private 56.4 MB; feature build **15.6–62.5 ms / 20 s** (≈0–3 ms/s, WS
+  90.8 MB, private 65.4 MB) — no steady tick (a stuck 80 ms timer would read
+  ~250 ms / 20 s), the variation tracks background shell events.
+  **Not run here**: the wave/green check seen on a real turn (needs a live
+  engine), which is owed with 5.6.
 
 ## 5.5 Assistant card and history (pending)
 
