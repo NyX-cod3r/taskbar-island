@@ -65,12 +65,62 @@ Proposed AGENTS.md clarifications also go here (never edit AGENTS.md directly).
   pointer and the test-only fake engine serves a named pipe. Both are gated behind
   the feature, so the default build's Windows API surface is unchanged, and neither
   is on the offline audit's denied list.
+- **Typed input = Option A (5.3, owner-approved with seven conditions):** the
+  scoped `WH_KEYBOARD_LL` hook already installed while a card is open now
+  *consumes* keys, but only while the input row is armed. Conditions, and how
+  each is met:
+  1. **The hook does no work.** `low_level_keyboard_proc` only folds the key
+     into two `AtomicU8` bits, runs the pure `classify()`, posts one
+     `WM_APP_INPUT_KEY` (= `WM_APP + 59`, verified free) and returns `LRESULT(1)`.
+     Translation (`ToUnicodeEx`), the edit, the paste and the `submit` all happen
+     on the UI thread in `Surface::handle_input_key`.
+  2. **Disarm rules** live in `assistant_input::Arming` as pure functions over an
+     injected `Instant` — Esc, card close, focus/owner change and 30 s idle
+     (`INPUT_IDLE_DISARM`) — each covered by a unit test. The UI thread re-checks
+     the deadline in the timer handler instead of trusting the one-shot.
+  3. **Only claimed keys are consumed.** `classify` returns `Char` / `Edit` /
+     `Paste` (Ctrl+V) / select-all (Ctrl+A) / `Submit` (Enter) / `Disarm` (Esc)
+     for plain typing; Ctrl/Alt/Win combinations pass through to the app behind
+     the taskbar except Ctrl+V and Ctrl+A.
+  4. **Dead keys and AltGr**: text comes from `ToUnicodeEx` with a 256-byte state
+     array built from the hook's own modifier/toggle bits and the layout of the
+     window that currently has focus. Nothing is injected, so the foreground
+     app's keyboard state is untouched; a dead key returns `<= 0` and Windows
+     keeps it in this thread's state so the next key composes.
+  5. **Keys are never logged or stored.** No key, character or buffer content is
+     ever written to the log; the only copy that leaves the island is the
+     `submit {text, source:"typed"}` line.
+  6. **UIA value pattern**: deferred as a written follow-up in
+     `assistant-progress.md` (the owner's condition allows either) — see the
+     5.3 "Follow-up" note for the design.
+  7. **The field is behind `assistant_input::TextInput`** (`BufferedInput` is the
+     only implementation today), so a real `EDIT` control can replace it without
+     touching the hook, the timers or the card.
+- **Arming rule (5.3):** only a **click into the input row** arms the hook
+  (`Element::AssistantInput` in the `WM_LBUTTONUP` match). A card opened for
+  reading never eats a keystroke. Disarm also happens on rail switch-away, card
+  close (`begin_close_flyout`/`finish_close_flyout`), `WM_APP_FOREGROUND`,
+  Esc and the 30 s idle one-shot.
+- **Hook state is three statics (5.3):** `HOOK_INPUT_HWND` (0 = forward
+  everything, exactly the pre-5.3 behaviour), `HOOK_INPUT_MODS` and
+  `HOOK_INPUT_TOGGLES`. Modifier/toggle bits are seeded from
+  `GetAsyncKeyState`/`GetKeyboardState` when the row arms (Shift may already be
+  down) and kept current by the hook, which sees every key transition. The three
+  fields travel to the UI thread packed in one word (`pack_key`: mods bits 0..4,
+  toggles 5..7, scancode 8..23) so the classifier sees the exact snapshot the
+  hook saw; the top byte is left free.
+- **Two new timer ids (5.3):** 23 = 30 s idle one-shot, 24 = 800 ms caret blink,
+  both created only while the row is armed and killed on disarm, so an idle card
+  still costs 0 % CPU. The 30 s value is read from
+  `assistant_input::INPUT_IDLE_DISARM`, the disarm rule's own tested constant.
+- **The card draws its own header (5.3):** `draw_flyout` has no generic header
+  shell (each card owns its top), so `draw_assistant_card` draws the title and
+  the `On this PC` scope note itself, then the input row: plate tinted while
+  armed, placeholder `Ask your PC`, selection tint, and a 1.4 DIP caret that
+  blinks at 800 ms only while armed.
 
 ## Pending
 
-- **Typed input** (5.3): options A/B/C comparison in `docs/assistant-input-options.md`;
-  brief suggests A (low-level hook + self-drawn caret, IME not supported). GATE — user
-  must answer before the text field is built.
 - **Rim light** (5.4): Direct2D has no conic gradient; plan is a rotating gradient
   brush on a stroked rounded rectangle. If it looks cheap, drop it and keep only the
   icon wave. Record the final choice and screenshot here after 5.4.

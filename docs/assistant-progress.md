@@ -87,14 +87,71 @@ Verified on this PC: the compile/test/clippy/fmt/audit gates above.
 Not run here: the island launched with the feature (rail screenshot, live pipe to
 the real `Assistant.Host.exe`, idle CPU/RAM) - that is 5.4/5.6 work.
 
-## 5.3 Typed input — DECISION GATE (waiting for the owner)
+## 5.3 Typed input (done)
 
-Options A/B/C written up in `docs/assistant-input-options.md`; recommendation is
-**A** — extend the already-shipped scoped `WH_KEYBOARD_LL` hook (consume keys only
-while the input row is armed), `ToUnicodeEx` + `GetKeyboardState` for the text,
-self-drawn caret, no IME, keys never logged or stored outside the field's buffer.
-A keeps the flyout `WS_EX_NOACTIVATE`, so focus/z-order/auto-close stay untouched.
-Gated: no input code is written until the owner answers.
+Owner answered the gate: **Option A approved with seven conditions**
+(`docs/assistant-input-options.md`); each condition and how it is met is
+recorded in `docs/assistant-decisions.md` under "Typed input = Option A".
+
+What landed:
+
+- `src/activities/assistant_input.rs` (new, all `#[cfg(feature = "assistant")]`):
+  the `TextInput` interface + `BufferedInput` (char-boundary safe edits),
+  `Edit`/`Intent`/`classify`, `Modifiers` + `pack_key`/`unpack_key` for the
+  hook snapshot, `sanitize_paste`, `Arming` + `DisarmReason` (the four disarm
+  rules as pure functions over an injected `Instant`), and
+  `key_state`/`toggles_from` for `ToUnicodeEx`.
+- `window.rs`: the low-level hook now consumes what `classify` claims while
+  `HOOK_INPUT_HWND` is set (it only classifies and posts `WM_APP_INPUT_KEY`);
+  `Surface::handle_input_key` does the translation and the edit on the UI
+  thread; arm on click into the row, disarm on Esc / card close /
+  `WM_APP_FOREGROUND` / rail switch-away / 30 s idle; two cfg-gated timers
+  (23 idle, 24 caret blink) that exist only while armed.
+- `render.rs`: `draw_assistant_card` — its own header (`Assistant` +
+  `On this PC`), the input row with placeholder/selection/caret, and the
+  `Element::AssistantInput` hit rect.
+- `clipboard::capture::read_text` is now `pub(crate)` so Ctrl+V uses the same
+  reader the clipboard activity does.
+
+Gates (this worktree, WinLibs `mingw64\bin` PATH prefix):
+
+- `cargo test` **371 passed / 0 failed / 2 ignored** — unchanged from 5.2, so
+  the default build is untouched.
+- `cargo test --features assistant` **393 passed / 0 failed / 2 ignored**
+  (+15 assistant_input tests).
+- `cargo clippy --all-targets -- -D warnings` clean in **both** configs.
+- `cargo fmt --all --check` clean.
+- Offline audit: `offline::tests` **3/3** (the hook, `ToUnicodeEx` and the
+  pipe are not on the denied list; no `http://`/`https://` anywhere in `src`).
+
+Verified on this PC: the compile/test/clippy/fmt/audit gates above.
+Not run here: typing into the real card against the real engine, the caret
+animation, the 30 s idle disarm on screen, IME/dead-key feel on a non-US
+layout, and UIA exposure — all 5.6 work.
+
+### Follow-up — UIA value pattern (owner condition 6)
+
+Condition 6 asked for the input's text/caret through `uia.rs`'s value pattern,
+or this write-up. Deferred, with the design, because the island's provider is a
+**snapshot** (`Shared { nodes }` built fresh on every `WM_GETOBJECT`) with no
+back-channel to `Surface`, which owns the field:
+
+- `A11yNode` gains `value: Option<String>`; `a11y_nodes()` fills it from the
+  assistant body when `Element::AssistantInput` is in the hit map (text and
+  caret index are already in `AssistantBody`, so no new reads are needed).
+- `IslandProvider` implements `IValueProvider` (`Get_Value` returns the node's
+  value, `get_IsReadOnly` returns `false`) and `GetPatternProvider` returns it
+  for that node's `UIA_ValuePatternId`; the node's control type becomes
+  `UIA_EditControlTypeId` instead of `UIA_ButtonControlTypeId`.
+- `SetValue` runs on UIA's thread, so it must post a new `WM_APP` message
+  carrying an owned `String` (boxed and reconstructed in the handler, freed on
+  the same path) and the handler re-runs `sync_assistant_view()`. The caret
+  itself is not part of `ValuePattern`; exposing it needs `TextPattern`
+  (`GetSelection`/`GetCaretRange`), which is a larger follow-up of its own.
+- Why not now: it needs a new message-with-payload lifetime contract and a
+  second snapshot field, on top of an already large 5.3 slice. The text is
+  already reachable by any screen reader through the row's **name** (the same
+  string the tooltip shows), so nothing is hidden today — only not settable.
 
 ## 5.4 Pill states (pending)
 
