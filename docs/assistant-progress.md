@@ -211,6 +211,89 @@ first live pass with the feature release build launched from this worktree:
   **Not run here**: the wave/green check seen on a real turn (needs a live
   engine), which is owed with 5.6.
 
-## 5.5 Assistant card and history (pending)
+## 5.5 Assistant card and history (code + live verification done)
+
+What landed (all behind `#[cfg(feature = "assistant")]`):
+
+- **Card body from the design mock** (`target\assistant-mock\Agent.dc.html`,
+  400x192 fixed): under the input row the card draws the violet mic button and
+  the two suggestion chips ("Ask about screen", "Circle to search") as honest
+  decoration - both are `element_enabled = false` (no press, tooltip only), so
+  UI Automation never claims they work - over a Recent section with the
+  engine's last commands: category glyph (`view::assistant_row_icon`:
+  `files` -> file, `screen` -> cast, else grid), the sentence, the result
+  line (amber on a failed turn), the local `HH:MM`, and one violet action
+  button. Rows clip at the content bottom (`assist_rows_end_exactly_at_the_
+  content_bottom` pins the 52 DIP budget) and the empty state is
+  "Nothing asked yet".
+- **Row action** (`assistant::row_action`, pure): `Undo` only for the
+  `done.undo` id the engine itself declared live, `Again` (re-send the same
+  sentence as `source:"typed"`) for every other row - it can never answer
+  `not_undoable`. `Open`/`View` would need a contract `path`, which the wire
+  format does not carry yet (filing is deferred to
+  `docs/assistant-contract-requests.md` if ever needed).
+- **History flow**: `history.get {filter, limit}` is sent only from the open
+  paths (card open on the assistant, a rail switch onto it, `Event::Ready`)
+  and re-sent after `Done`/`Error` while the card is open; the reply lives on
+  the surface (`Event::History` -> store -> `sync_assistant_history`) so a
+  body rebuild can never lose it. "All history" flips recent(2) <-> all(30),
+  resets scroll to 0 and logs `assistant.history: all|recent`.
+- **Timestamps**: the engine's UTC `u` stamp -> `SystemTimeToTzSpecific_
+  LocalTime` -> `row_time`; an unparseable stamp shows an honest `--:--`.
+- **Wheel**: the assistant-rows branch runs first in `wheel()` - only while
+  the pointer is inside the rows rect *and* the rows actually overflow
+  (`assistant_rows_scroll_only_when_they_overflow_the_viewport`), one
+  `ASSIST_ITEM_H` per 120 delta, clamped; rows at rest never scroll and the
+  open card still owns the wheel (no activity switching).
+- **Tooltip whitelist fix**: the assistant arms now live in their own
+  `#[cfg(feature = "assistant")]` arm of `tip_candidate` (merging them into
+  the shared arm broke the default build) and cover input/mic/chips/
+  all-history/row buttons; `tip_text` names each one, including the mode-
+  dependent All-history label and Undo/Ask again.
+- **Error turns refresh the row list**: found during the live run - a failed
+  turn logs an amber row in the action log too, so `Event::Error` now
+  re-requests history while the card is open, exactly like `Done`.
+
+Gates (this worktree, WinLibs PATH prefix, after the Error fix + fmt):
+
+- `cargo test` **371 passed / 0 failed / 2 ignored** - unchanged.
+- `cargo test --features assistant` **399 passed / 0 failed / 2 ignored**
+  (+5: `assistant_row_icon_follows_the_engine_category`,
+  `assistant_rows_scroll_only_when_they_overflow_the_viewport`,
+  `row_time_reads_the_engines_u_format`,
+  `row_action_follows_the_live_undo_handle`,
+  `assist_rows_end_exactly_at_the_content_bottom`). One run died with the
+  known `STATUS_ACCESS_VIOLATION` at process exit (AGENTS.md flake);
+  immediate rerun green.
+- `cargo clippy --all-targets -- -D warnings` clean in **both** configs;
+  `cargo fmt --all --check` clean; offline audit `offline::tests` **3/3**.
+
+Verified on this PC (feature release build, engine host passed via
+`TASKBAR_ISLAND_ASSISTANT_HOST`; driver
+`target\soak\assistant-5.5\drive.ps1`, phases 1-4):
+
+- **Phase 1** `01-assistant-card.png` (card + rail + handshake, history
+  reply arrived) and `02-input-typed.png` (`find readme` in the row - the
+  hook ate the keys; shot taken before Enter by design).
+- **Phase 2** Enter -> `assistant.state: thinking -> working -> done`,
+  history 1 -> 2, `03-after-submit.png`. The card then closed *by design*:
+  the turn opened README.md in VS Code, that app took foreground and
+  `WM_APP_FOREGROUND` closed it (v0.12 section 1) - captured, not a bug.
+- **Phase 3** reopen -> rail switch -> fresh history reply proved the
+  assistant section; failing find -> `assistant.state: error` + the new
+  Error re-request (log line straight after it) ->
+  `11-typed-fail.png` (typed line), `12-failed-turn.png` (newest-first
+  amber row + green Done pill on the taskbar), `04-all-history.png`
+  (toggle flipped, `assistant.history: all` logged), `05-rows-scrolled.png`
+  (wheel moved the 3-item list).
+- **Phase 4** `06-pill-wave.png` - the pill caught mid-turn showing
+  **Working + travelling wave**, which closes 5.4's owed wave/check item
+  (the green check is in 12/04).
+
+**Not run here**: a live UIA dump of the new elements (names/enabled come
+from the hit map and are unit-covered, but no Inspect session), the mic/chips
+being genuinely inert under a real click (same), DPI 100/150 % and light
+theme re-run, and `install-smoke.ps1` for this change (owed as the last step
+of 5.6).
 
 ## 5.6 Verification (pending)

@@ -146,14 +146,59 @@ Proposed AGENTS.md clarifications also go here (never edit AGENTS.md directly).
 - **A submit with no connection keeps its line (5.4):** Enter with the engine
   unreachable logs the reason (never the text) and leaves the buffer alone,
   so the retry does not eat what was typed.
+- **The mic and the chips are drawn but disabled (5.5):** the mock shows a
+  violet mic button and two suggestion chips; voice input and screen search
+  do not exist yet, so both take no press, report `element_enabled = false`
+  to UI Automation (an honest disabled control beats a button that silently
+  does nothing) and explain themselves in a tooltip only. The All-history
+  toggle and the row buttons are live.
+- **Row action is Undo-or-Again, never Open (5.5):** `row_action` returns
+  `Undo` iff the row's id equals the live `done.undo` handle (so the engine
+  can never answer `not_undoable`), otherwise `Again` — a re-submit of the
+  same sentence as `source:"typed"`. `Open`/`View` would need a `path` the
+  wire format does not carry; if that is ever wanted it goes through
+  `docs/assistant-contract-requests.md` first, not a guess.
+- **Timestamps are converted to this machine's clock (5.5):** the engine's
+  UTC `u` stamp is formatted with `SystemTimeToTzSpecificLocalTime`; any
+  parse or conversion failure renders an honest `--:--` rather than a wrong
+  time. The local clock is the right one because the row sits next to the
+  system tray, which already shows local time.
+- **History is requested only when someone is looking (5.5):** `history.get`
+  goes out from the card's open paths (assistant section shown,
+  `Event::Ready`) and after `Done`/`Error` *while the card is open* — never
+  on a timer, never from a background refresh. The reply is stored on the
+  surface, so the content crossfade rebuild can repaint it without asking
+  again.
+- **`tip_candidate` needed its own assistant arm (5.5):** folding the
+  assistant elements into the shared arm compiled but broke the default
+  build (that arm is not cfg-gated there); the whitelist now has a
+  `#[cfg(feature = "assistant")]` arm of its own covering input, mic, chips,
+  All-history and row buttons. Found by the default-build gate, pinned by it.
+- **The wheel scrolls the rows only when they overflow (5.5):** the
+  assistant branch runs first in `wheel()` and claims the notch only with
+  the pointer inside the rows rect *and* `max_scroll > 0`; otherwise the
+  open card keeps its standing rule (no activity switching while open).
+  Rows at rest never move, so a two-row list behaves exactly like the
+  pre-5.5 card.
+- **A failed turn refreshes the rows too (5.5):** found in the live run —
+  `Event::Error` re-requests history while the card is open, same as `Done`,
+  because the engine logs the failed command with its amber result line. The
+  driver's log shows `assistant.state: error` immediately followed by the
+  fresh `assistant.history:` reply.
 
 ## Pending
 
-- **Wave/check seen on a real turn** (5.4): the pure mapping and the render
-  path are tested and the pill screenshots are captured, but no live engine
-  turn has driven the wave or the green check on the actual pill — owed with
-  5.6 (the feature build runs only from this worktree).
+- **Live UIA dump of the card's new elements** (5.5): names/enabled derive
+  from the hit map and `tip_text` and are unit-covered, but no Inspect
+  session has read the mic/chips as disabled or the rows as buttons — owed
+  with 5.6 if the owner wants the evidence.
+- **`install-smoke.ps1` for the 5.5 change** (5.6): the last step before the
+  report, per AGENTS.md (needs network; it also restores the installed
+  default copy).
 - **Rail before/after screenshots + idle CPU/RAM both builds** (5.1/5.4):
   **done** — `target\soak\assistant-5.4\before` vs `after` (6 buttons in the
   after set, card geometry byte-identical), default 0 ms/10 s + 80.5 MB WS,
-  feature ≈0–3 ms/s + 90.8 MB WS with no steady tick.
+  feature ≈0–3 ms/s + 90.8 MB WS with no steady tick. The 5.4 wave/check
+  debt is **also paid now**: `target\soak\assistant-5.5\06-pill-wave.png`
+  (Working + wave mid-turn) and `12-failed-turn.png` / `04-all-history.png`
+  (green Done check).
