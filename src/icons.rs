@@ -370,6 +370,15 @@ pub fn spec(icon: IconId) -> IconSpec {
             filled: false,
             stroke: 1.8,
         },
+        // Step 5.5: Feather `search` — the lens (same two-arc circle the
+        // assistant rail glyph uses) plus its handle, for the disabled
+        // "Circle to search" chip.
+        #[cfg(feature = "assistant")]
+        IconId::Search => IconSpec {
+            path: "M3 11a8 8 0 1 0 16 0a8 8 0 1 0-16 0M21 21l-4.35-4.35",
+            filled: false,
+            stroke: 2.0,
+        },
     }
 }
 
@@ -1057,6 +1066,8 @@ mod tests {
             IconId::Pin,
             IconId::Link,
             IconId::GridAll,
+            #[cfg(feature = "assistant")]
+            IconId::Search,
             IconId::PhoneDevice,
             IconId::PhoneLink,
         ] {

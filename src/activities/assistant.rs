@@ -32,6 +32,7 @@ use windows::Win32::Storage::FileSystem::{
 use windows::Win32::System::Threading::{
     CreateEventW, ResetEvent, WaitForSingleObject, CREATE_NO_WINDOW, INFINITE,
 };
+use windows::Win32::System::Time::SystemTimeToTzSpecificLocalTime;
 use windows::Win32::System::IO::{GetOverlappedResult, OVERLAPPED};
 use windows::Win32::UI::WindowsAndMessaging::{PostMessageW, WM_APP};
 
@@ -203,6 +204,99 @@ impl PillSpec {
 /// The pill for an engine state that may not exist yet (no connection).
 pub fn pill_spec_of(state: Option<EngineState>) -> PillSpec {
     state.map_or(PillSpec::REST, EngineState::pill_spec)
+}
+
+/// What a recent-command row's button does (Step 5.5).
+///
+/// `Undo` is offered only for the action-log id the engine itself handed us
+/// in `done.undo` — the contract says nothing else about undoability, so any
+/// older row honestly offers `Again` (the same sentence, sent again) rather
+/// than a button that would answer `not_undoable`. `Open`/`View` from the
+/// mock cannot be honest yet: a history item carries no file path and no
+/// capture, so they are a contract request, not a button.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum RowAction {
+    Undo,
+    Again,
+}
+
+/// The action for one history row: the live undo handle wins, everything
+/// else repeats. Pure, so the whole rule is unit-testable.
+pub fn row_action(item: &HistoryItem, undo_handle: Option<&str>) -> RowAction {
+    if undo_handle.is_some_and(|handle| handle == item.id) {
+        RowAction::Undo
+    } else {
+        RowAction::Again
+    }
+}
+
+/// One history row's time column, `HH:MM` on this machine's clock.
+///
+/// The engine stamps rows with the `u` format (`2026-12-21 18:10:00Z` =
+/// UTC); showing UTC on a taskbar in IST would be a lie, so the timestamp is
+/// converted with the local time zone before it is formatted. Anything that
+/// does not parse shows an honest `--:--` rather than a guessed time.
+pub fn row_time(time: &str) -> String {
+    match parse_u_time(time) {
+        Some((y, mo, d, h, min)) => local_hhmm(y, mo, d, h, min).unwrap_or_else(|| "--:--".into()),
+        None => "--:--".into(),
+    }
+}
+
+/// Parse the engine's `"u"` timestamp (`YYYY-MM-DD HH:MM:SSZ`) into its
+/// parts. Strict on shape and range: a changed wire format must fall back to
+/// `--:--`, never render garbage in the time column.
+fn parse_u_time(time: &str) -> Option<(i32, u32, u32, u32, u32)> {
+    let bytes = time.as_bytes();
+    if bytes.len() < 16
+        || bytes[4] != b'-'
+        || bytes[7] != b'-'
+        || bytes[10] != b' '
+        || bytes[13] != b':'
+    {
+        return None;
+    }
+    let num = |range: std::ops::Range<usize>| time.get(range)?.parse::<u32>().ok();
+    let year = num(0..4)? as i32;
+    let month = num(5..7)?;
+    let day = num(8..10)?;
+    let hour = num(11..13)?;
+    let min = num(14..16)?;
+    if !(1..=12).contains(&month) || !(1..=31).contains(&day) || hour > 23 || min > 59 {
+        return None;
+    }
+    Some((year, month, day, hour, min))
+}
+
+/// UTC parts -> `HH:MM` on the local clock. `SystemTimeToTzSpecificLocalTime`
+/// with no `TIME_ZONE_INFORMATION` uses this machine's zone; a failure (a
+/// broken zone, a rejected `SYSTEMTIME`) returns `None` so the caller can
+/// show `--:--` instead of the wrong hour.
+fn local_hhmm(year: i32, month: u32, day: u32, hour: u32, min: u32) -> Option<String> {
+    use windows::Win32::Foundation::SYSTEMTIME;
+    let utc = SYSTEMTIME {
+        wYear: year as u16,
+        wMonth: month as u16,
+        wDay: day as u16,
+        wDayOfWeek: 0, // ignored as input; the zone conversion recomputes it
+        wHour: hour as u16,
+        wMinute: min as u16,
+        wSecond: 0,
+        wMilliseconds: 0,
+    };
+    let mut local = SYSTEMTIME {
+        wYear: 0,
+        wMonth: 0,
+        wDay: 0,
+        wDayOfWeek: 0,
+        wHour: 0,
+        wMinute: 0,
+        wSecond: 0,
+        wMilliseconds: 0,
+    };
+    // SAFETY: plain by-value structs; no pointers escape the call.
+    unsafe { SystemTimeToTzSpecificLocalTime(None, &utc, &mut local).ok()? };
+    Some(format!("{:02}:{:02}", local.wHour, local.wMinute))
 }
 
 /// One row of a `choose` list.
@@ -990,6 +1084,55 @@ mod tests {
         let failed = pill_spec_of(Some(EngineState::Error));
         assert!(failed.claims && failed.failed && !failed.done && !failed.wave);
         assert_eq!(failed.value, "Failed");
+    }
+
+    /// Step 5.5: a row offers `Undo` only for the id the engine itself
+    /// declared undoable in `done.undo`; every other row offers `Again`.
+    #[test]
+    fn row_action_follows_the_live_undo_handle() {
+        let item = HistoryItem {
+            id: "log-7".into(),
+            time: String::new(),
+            utterance: String::new(),
+            tool: String::new(),
+            text: String::new(),
+            status: "ok".into(),
+            category: "system".into(),
+        };
+        // No handle (fresh connection, or the turn was not undoable).
+        assert_eq!(row_action(&item, None), RowAction::Again);
+        // A handle for a different action never lights up this row.
+        assert_eq!(row_action(&item, Some("log-8")), RowAction::Again);
+        // The live handle marks exactly its own row.
+        assert_eq!(row_action(&item, Some("log-7")), RowAction::Undo);
+        // Empty ids must not match each other.
+        let empty = HistoryItem {
+            id: String::new(),
+            ..item.clone()
+        };
+        assert_eq!(row_action(&empty, Some("log-7")), RowAction::Again);
+        assert_eq!(row_action(&empty, Some("")), RowAction::Undo);
+    }
+
+    /// Step 5.5: the time column parses the engine's `u` stamp strictly and
+    /// always renders `HH:MM` on the local clock (the zone depends on the
+    /// machine, so the shape is pinned, not the hour).
+    #[test]
+    fn row_time_reads_the_engines_u_format() {
+        assert_eq!(
+            parse_u_time("2026-12-21 18:10:00Z"),
+            Some((2026, 12, 21, 18, 10))
+        );
+        assert_eq!(parse_u_time("yesterday evening"), None);
+        assert_eq!(parse_u_time(""), None);
+        assert_eq!(parse_u_time("2026-13-21 18:10:00Z"), None); // no month 13
+        assert_eq!(parse_u_time("2026-12-21 25:10:00Z"), None); // no hour 25
+        assert_eq!(parse_u_time("2026-12-2x 18:10:00Z"), None); // not digits
+        let shown = row_time("2026-12-21 18:10:00Z");
+        assert_eq!(shown.len(), 5, "always HH:MM, got {shown:?}");
+        assert_eq!(&shown[2..3], ":");
+        assert!(shown.chars().all(|c| c.is_ascii_digit() || c == ':'));
+        assert_eq!(row_time("nope"), "--:--");
     }
 
     /// Tests never have a window to post to; the events arrive by channel.

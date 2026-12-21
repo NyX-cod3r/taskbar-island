@@ -942,6 +942,94 @@ pub const ASSIST_DONE_GREEN: Color = CALL_GREEN;
 #[cfg(feature = "assistant")]
 pub const ASSIST_ERROR_AMBER: Color = TIMER_AMBER;
 
+// ------------------------------------------- assistant card (step 5.5, card + history)
+// Vertical budget of the card body under the input row. Everything derives
+// from the 5.3 header numbers so one constant move cannot orphan a row:
+//   header 20 + gap 10 + input 40 | 6 | chips 26 | 6 | recent 16 | rows 52
+// = 176 DIP = FLY_H - CARD_PAD * 2, exactly the content rect (pinned by
+// `assist_rows_end_exactly_at_the_content_bottom`).
+
+/// Gap between the input row and the chips, and between the chips and the
+/// recent-section header (the mock's 8 px, tightened to fit the fixed card).
+#[cfg(feature = "assistant")]
+pub const ASSIST_MID_GAP: f32 = 6.0;
+/// The two suggestion chips: height, corner radius and the gap between them.
+/// Both are disabled until the engine grows the features (see decisions).
+#[cfg(feature = "assistant")]
+pub const ASSIST_CHIP_H: f32 = 26.0;
+#[cfg(feature = "assistant")]
+pub const ASSIST_CHIP_R: f32 = 6.0;
+#[cfg(feature = "assistant")]
+pub const ASSIST_CHIP_GAP: f32 = 8.0;
+#[cfg(feature = "assistant")]
+pub const ASSIST_CHIP_ICON: f32 = 16.0;
+/// The mic button beside the input row: a square of the row's own height,
+/// and the gap before it (voice input does not exist yet — it is decoration
+/// with a reason, never a hit that pretends).
+#[cfg(feature = "assistant")]
+pub const ASSIST_MIC_W: f32 = 40.0;
+#[cfg(feature = "assistant")]
+pub const ASSIST_MIC_GLYPH: f32 = 18.0;
+/// Visual stroke, in DIP, of every small glyph this card draws (chip icons,
+/// row icons, the mic) — the same weight as the rail's own glyph.
+#[cfg(feature = "assistant")]
+pub const ASSIST_ICON_STROKE: f32 = 1.8;
+/// "Recent" / "All history" header row above the two visible commands.
+#[cfg(feature = "assistant")]
+pub const ASSIST_RECENT_H: f32 = 16.0;
+/// One recent-command row: two text lines (14 + 12) exactly.
+#[cfg(feature = "assistant")]
+pub const ASSIST_ITEM_H: f32 = 26.0;
+#[cfg(feature = "assistant")]
+pub const ASSIST_ITEM_PAD: f32 = 6.0;
+#[cfg(feature = "assistant")]
+pub const ASSIST_ITEM_GAP: f32 = 10.0;
+/// The row's action pill (Undo / Again) and the right-aligned time column.
+#[cfg(feature = "assistant")]
+pub const ASSIST_ACTION_H: f32 = 20.0;
+#[cfg(feature = "assistant")]
+pub const ASSIST_ACTION_R: f32 = 6.0;
+#[cfg(feature = "assistant")]
+pub const ASSIST_ACTION_PAD: f32 = 8.0;
+#[cfg(feature = "assistant")]
+pub const ASSIST_TIME_W: f32 = 34.0;
+#[cfg(feature = "assistant")]
+pub const ASSIST_ROW_ICON: f32 = 18.0;
+/// Text lines of one recent row: utterance over the engine's result line.
+#[cfg(feature = "assistant")]
+pub const LINE_ASSIST_ROW: f32 = 14.0;
+#[cfg(feature = "assistant")]
+pub const LINE_ASSIST_SUB: f32 = 12.0;
+/// The recent list shows two commands at rest; "All history" widens the
+/// request to the action log's whole retention (30 items, engine-side cap).
+#[cfg(feature = "assistant")]
+pub const ASSIST_HISTORY_RECENT: i32 = 2;
+#[cfg(feature = "assistant")]
+pub const ASSIST_HISTORY_ALL: i32 = 30;
+/// The scrollable rows viewport, in content-rect coordinates: two rows tall,
+/// starting right under the recent header.
+#[cfg(feature = "assistant")]
+pub const ASSIST_CHIPS_TOP: f32 =
+    LINE_FLY_TITLE + ASSIST_HEADER_GAP + ASSIST_INPUT_H + ASSIST_MID_GAP;
+#[cfg(feature = "assistant")]
+pub const ASSIST_RECENT_TOP: f32 = ASSIST_CHIPS_TOP + ASSIST_CHIP_H + ASSIST_MID_GAP;
+#[cfg(feature = "assistant")]
+pub const ASSIST_ROWS_TOP: f32 = ASSIST_RECENT_TOP + ASSIST_RECENT_H;
+#[cfg(feature = "assistant")]
+pub const ASSIST_ROWS_H: f32 = ASSIST_ITEM_H * 2.0;
+
+/// Where the recent-command rows live inside the card's content rect.
+/// `window.rs` scrolls them with the wheel; `render.rs` draws them here.
+#[cfg(feature = "assistant")]
+pub fn assist_rows_rect(content: RectD) -> RectD {
+    RectD::new(
+        content.x,
+        content.y + ASSIST_ROWS_TOP,
+        content.w,
+        ASSIST_ROWS_H,
+    )
+}
+
 // ------------------------------------------------------------ activity ids
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, PartialOrd, Ord)]
 pub enum ActivityKind {
@@ -1411,6 +1499,25 @@ mod tests {
         );
         assert_eq!(rail_accent(ActivityKind::Assistant), RAIL_ASSISTANT);
         assert_eq!(RAIL_ASSISTANT, rgb(0xB6, 0x9C, 0xFF));
+    }
+
+    /// Step 5.5: the card's body under the input row fills the content column
+    /// exactly — header, input, chips, recent header and the two-row viewport
+    /// land on 176 DIP with nothing left over and nothing clipped.
+    #[test]
+    #[cfg(feature = "assistant")]
+    fn assist_rows_end_exactly_at_the_content_bottom() {
+        close(LINE_FLY_TITLE + ASSIST_HEADER_GAP + ASSIST_INPUT_H, 70.0);
+        close(ASSIST_CHIPS_TOP, 76.0);
+        close(ASSIST_RECENT_TOP, 108.0);
+        close(ASSIST_ROWS_TOP, 124.0);
+        close(ASSIST_ROWS_H, 52.0);
+        close(ASSIST_ROWS_TOP + ASSIST_ROWS_H, FLY_H - CARD_PAD * 2.0);
+        // The two rows are exactly the viewport: scrolling starts at zero.
+        close(ASSIST_ITEM_H * 2.0, ASSIST_ROWS_H);
+        // The action pill and the time column both fit inside one row.
+        const { assert!(ASSIST_ACTION_H < ASSIST_ITEM_H) };
+        const { assert!(ASSIST_ITEM_PAD + ASSIST_ROW_ICON < ASSIST_ITEM_H) };
     }
 
     /// v0.11 §4 call card: three rows sized from the design's own px

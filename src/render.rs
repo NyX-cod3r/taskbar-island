@@ -2192,7 +2192,12 @@ impl Painter {
         let inner = RectD::new(
             row.x + design::ASSIST_INPUT_PAD,
             row.y,
-            row.w - design::ASSIST_INPUT_PAD * 2.0,
+            // The mic square owns the row's right end (5.5), so the text
+            // column stops short of it — the caret clamps against this.
+            row.w
+                - design::ASSIST_INPUT_PAD * 2.0
+                - design::ASSIST_MIC_W
+                - design::ASSIST_INPUT_PAD,
             row.h,
         );
         let caret_x = if body.text.is_empty() {
@@ -2275,9 +2280,307 @@ impl Painter {
                 }
             }
         }
+        // Step 5.5: the mic at the row's right end — violet like every
+        // assistant affordance. Voice input does not exist yet, so it is
+        // decoration with a reason: inert (`element_enabled`), tooltip-only,
+        // and honest in the UIA tree.
+        let mic = RectD::new(
+            row.right() - design::ASSIST_MIC_W,
+            row.y,
+            design::ASSIST_MIC_W,
+            row.h,
+        );
+        self.fill_round(
+            rt,
+            mic,
+            design::ASSIST_INPUT_R,
+            design::RAIL_ASSISTANT.with_alpha(alpha),
+        );
+        self.icon_center(
+            rt,
+            IconId::Mic,
+            mic,
+            design::ASSIST_MIC_GLYPH,
+            design::white(1.0).with_alpha(alpha),
+            input.scale,
+            design::ASSIST_ICON_STROKE * 24.0 / design::ASSIST_MIC_GLYPH,
+        );
         // Clicking the row arms the hook (Option A's explicit arming rule).
+        // The mic hit is added after it, so `HitMap::hit` (which scans in
+        // reverse) resolves the overlap to the mic, never to the row.
         if alpha > 0.15 {
             hits.add(Element::AssistantInput, row, design::ASSIST_INPUT_R);
+            hits.add(Element::AssistantMic, mic, design::ASSIST_INPUT_R);
+        }
+
+        // Step 5.5: the mock's two suggestion chips. Neither feature exists
+        // in the engine yet, so both are drawn dimmed and inert — honest in
+        // the UIA tree, with a tooltip that names what is missing.
+        let chip_w = (rect.w - design::ASSIST_CHIP_GAP) * 0.5;
+        for (i, (icon, label)) in [
+            (IconId::Cast, "Ask about screen"),
+            (IconId::Search, "Circle to search"),
+        ]
+        .into_iter()
+        .enumerate()
+        {
+            let chip = RectD::new(
+                rect.x + i as f32 * (chip_w + design::ASSIST_CHIP_GAP),
+                rect.y + design::ASSIST_CHIPS_TOP,
+                chip_w,
+                design::ASSIST_CHIP_H,
+            );
+            self.fill_round(
+                rt,
+                chip,
+                design::ASSIST_CHIP_R,
+                theme.card_button().with_alpha(alpha),
+            );
+            let glyph = RectD::new(
+                chip.x + design::ASSIST_INPUT_PAD,
+                chip.y,
+                design::ASSIST_CHIP_ICON,
+                chip.h,
+            );
+            self.icon_center(
+                rt,
+                icon,
+                glyph,
+                design::ASSIST_CHIP_ICON,
+                theme.text_tertiary().with_alpha(alpha),
+                input.scale,
+                design::ASSIST_ICON_STROKE * 24.0 / design::ASSIST_CHIP_ICON,
+            );
+            self.text(
+                rt,
+                label,
+                RectD::new(
+                    glyph.right() + 6.0,
+                    chip.y,
+                    chip.right() - glyph.right() - 6.0 - design::ASSIST_INPUT_PAD,
+                    chip.h,
+                ),
+                design::FONT_HINT,
+                400,
+                0,
+                design::LINE_HINT,
+                theme.text_tertiary().with_alpha(alpha),
+                true,
+            );
+            if alpha > 0.15 {
+                hits.add(Element::AssistantChip(i), chip, design::ASSIST_CHIP_R);
+            }
+        }
+
+        // Step 5.5: the section header — the label names what is showing,
+        // the violet toggle on the right switches between the two modes.
+        let recent_y = rect.y + design::ASSIST_RECENT_TOP;
+        self.text(
+            rt,
+            if body.all_mode {
+                "All history"
+            } else {
+                "Recent"
+            },
+            RectD::new(rect.x, recent_y, rect.w * 0.5, design::ASSIST_RECENT_H),
+            design::FONT_HINT,
+            600,
+            0,
+            design::ASSIST_RECENT_H,
+            theme.text_secondary().with_alpha(alpha),
+            true,
+        );
+        let toggle_label = if body.all_mode {
+            "Recent"
+        } else {
+            "All history"
+        };
+        let toggle_w = self.measure(
+            rt,
+            toggle_label,
+            design::FONT_HINT,
+            600,
+            design::ASSIST_RECENT_H,
+        ) + design::ASSIST_ACTION_PAD * 2.0;
+        let toggle = RectD::new(
+            rect.right() - toggle_w,
+            recent_y,
+            toggle_w,
+            design::ASSIST_RECENT_H,
+        );
+        if input.hovered(Element::AssistantAllHistory) {
+            self.fill_round(
+                rt,
+                toggle,
+                design::ASSIST_ACTION_R,
+                theme.card_button_hover().with_alpha(alpha),
+            );
+        }
+        self.text(
+            rt,
+            toggle_label,
+            RectD::new(
+                toggle.x + design::ASSIST_ACTION_PAD,
+                toggle.y,
+                toggle.w - design::ASSIST_ACTION_PAD * 2.0,
+                toggle.h,
+            ),
+            design::FONT_HINT,
+            600,
+            0,
+            design::ASSIST_RECENT_H,
+            design::RAIL_ASSISTANT.with_alpha(alpha),
+            true,
+        );
+        if alpha > 0.15 {
+            hits.add(
+                Element::AssistantAllHistory,
+                toggle,
+                design::ASSIST_ACTION_R,
+            );
+        }
+
+        // Step 5.5: the rows themselves — two at rest, scrollable in "All
+        // history" — clipped to their viewport so a row can never paint
+        // over the card's bottom edge.
+        let rows = design::assist_rows_rect(rect);
+        if body.rows.is_empty() {
+            // Honest empty state: the log really has nothing in it yet.
+            self.text(
+                rt,
+                "Nothing asked yet",
+                RectD::new(rows.x, rows.y, rows.w, rows.h),
+                design::FONT_HINT,
+                400,
+                1,
+                design::LINE_HINT,
+                theme.text_tertiary().with_alpha(alpha),
+                true,
+            );
+        } else {
+            let scroll = crate::view::assistant_scroll(body.rows.len(), body.scroll);
+            // SAFETY: ordinary clip/pop around our own row painting.
+            unsafe { rt.PushAxisAlignedClip(&d2d_rect(rows), D2D1_ANTIALIAS_MODE_PER_PRIMITIVE) };
+            for (i, item) in body
+                .rows
+                .iter()
+                .enumerate()
+                .skip(scroll.first_row)
+                .take(scroll.rows)
+            {
+                let y = rows.y + i as f32 * design::ASSIST_ITEM_H - scroll.scroll;
+                // Leading category glyph (the engine's own category).
+                let icon = RectD::new(
+                    rows.x + design::ASSIST_ITEM_PAD,
+                    y + (design::ASSIST_ITEM_H - design::ASSIST_ROW_ICON) * 0.5,
+                    design::ASSIST_ROW_ICON,
+                    design::ASSIST_ROW_ICON,
+                );
+                self.icon_center(
+                    rt,
+                    item.icon,
+                    icon,
+                    design::ASSIST_ROW_ICON,
+                    theme.text_tertiary().with_alpha(alpha),
+                    input.scale,
+                    design::ASSIST_ICON_STROKE * 24.0 / design::ASSIST_ROW_ICON,
+                );
+                // The right side owns the action pill and the time column;
+                // the two text lines stop short of them.
+                let action_label = match item.action {
+                    crate::activities::assistant::RowAction::Undo => "Undo",
+                    crate::activities::assistant::RowAction::Again => "Again",
+                };
+                let action_w =
+                    self.measure(rt, action_label, design::FONT_HINT, 600, design::LINE_HINT)
+                        + design::ASSIST_ACTION_PAD * 2.0;
+                let time_x = rows.right() - design::ASSIST_TIME_W;
+                let action = RectD::new(
+                    time_x - design::ASSIST_ITEM_GAP - action_w,
+                    y + (design::ASSIST_ITEM_H - design::ASSIST_ACTION_H) * 0.5,
+                    action_w,
+                    design::ASSIST_ACTION_H,
+                );
+                let text_x = icon.right() + design::ASSIST_ITEM_GAP;
+                let text_w = (action.x - design::ASSIST_ITEM_GAP - text_x).max(24.0);
+                self.text(
+                    rt,
+                    &item.utterance,
+                    RectD::new(text_x, y, text_w, design::LINE_ASSIST_ROW),
+                    design::FONT_FILE_NAME,
+                    600,
+                    0,
+                    design::LINE_ASSIST_ROW,
+                    theme.text_primary().with_alpha(alpha),
+                    true,
+                );
+                self.text(
+                    rt,
+                    &item.sub,
+                    RectD::new(
+                        text_x,
+                        y + design::LINE_ASSIST_ROW,
+                        text_w,
+                        design::LINE_ASSIST_SUB,
+                    ),
+                    design::FONT_HINT,
+                    400,
+                    0,
+                    design::LINE_ASSIST_SUB,
+                    if item.failed {
+                        design::ASSIST_ERROR_AMBER.with_alpha(alpha)
+                    } else {
+                        theme.text_tertiary().with_alpha(alpha)
+                    },
+                    true,
+                );
+                // The row's own button: violet on a violet wash, brighter
+                // under the pointer. The `Again`/`Undo` rule itself lives
+                // in `assistant::row_action`, so card and tooltip agree.
+                let hovered = input.hovered(Element::AssistantRowAction(i));
+                self.fill_round(
+                    rt,
+                    action,
+                    design::ASSIST_ACTION_R,
+                    design::RAIL_ASSISTANT.with_alpha((if hovered { 0.30 } else { 0.16 }) * alpha),
+                );
+                self.text(
+                    rt,
+                    action_label,
+                    RectD::new(
+                        action.x + design::ASSIST_ACTION_PAD,
+                        action.y,
+                        action.w - design::ASSIST_ACTION_PAD * 2.0,
+                        action.h,
+                    ),
+                    design::FONT_HINT,
+                    600,
+                    1,
+                    design::LINE_HINT,
+                    design::RAIL_ASSISTANT.with_alpha(alpha),
+                    true,
+                );
+                self.text(
+                    rt,
+                    &item.time,
+                    RectD::new(time_x, y, design::ASSIST_TIME_W, design::ASSIST_ITEM_H),
+                    design::FONT_HINT,
+                    400,
+                    2,
+                    design::ASSIST_ITEM_H,
+                    theme.text_tertiary().with_alpha(alpha),
+                    true,
+                );
+                if alpha > 0.15 {
+                    hits.add(
+                        Element::AssistantRowAction(i),
+                        action,
+                        design::ASSIST_ACTION_R,
+                    );
+                }
+            }
+            // SAFETY: matching pop for the clip above.
+            unsafe { rt.PopAxisAlignedClip() };
         }
     }
 

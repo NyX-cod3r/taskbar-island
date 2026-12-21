@@ -97,6 +97,10 @@ pub enum IconId {
     Pin,
     Link,
     GridAll,
+    /// Step 5.5: magnifier for the assistant card's disabled "Circle to
+    /// search" chip (Feather `search`: circle + handle).
+    #[cfg(feature = "assistant")]
+    Search,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
@@ -173,6 +177,22 @@ pub enum Element {
     /// a keystroke.
     #[cfg(feature = "assistant")]
     AssistantInput,
+    /// Step 5.5: the mic beside the row. Hit only for its tooltip — voice
+    /// input does not exist yet, so the click deliberately does nothing.
+    #[cfg(feature = "assistant")]
+    AssistantMic,
+    /// Step 5.5: one of the two suggestion chips ("Ask about screen",
+    /// "Circle to search"). Also tooltip-only until the engine grows the
+    /// features; the disabled state is the honest one.
+    #[cfg(feature = "assistant")]
+    AssistantChip(usize),
+    /// Step 5.5: the "All history" / "Recent" toggle in the section header.
+    #[cfg(feature = "assistant")]
+    AssistantAllHistory,
+    /// Step 5.5: the Undo/Again pill on recent row `usize` (absolute index
+    /// into the history slice the body was built from).
+    #[cfg(feature = "assistant")]
+    AssistantRowAction(usize),
     /// §3: the paused notice card's primary button — opens the Windows
     /// taskbar settings page (`ms-settings:taskbar`).
     NoticeSettings,
@@ -1017,6 +1037,49 @@ pub struct AssistantBody {
     pub caret_on: bool,
     /// The hook is consuming keys for this row right now.
     pub armed: bool,
+    /// Step 5.5: the recent commands, newest first, already limited to what
+    /// the current mode asked the engine for (2 at rest, 30 in "All
+    /// history"). Built from surface state, never mutated in place, so a
+    /// card rebuild can never disagree with the pipe.
+    pub rows: Vec<AssistantRowView>,
+    /// Clamped scroll offset of the rows viewport, in DIP.
+    pub scroll: f32,
+    /// Largest legal scroll offset (0 while the two rows fit).
+    pub max_scroll: f32,
+    /// The section is showing "All history" instead of the two most recent.
+    pub all_mode: bool,
+}
+
+/// One recent-command row: the engine's utterance over its result line, the
+/// action the row offers, and the local `HH:MM` it happened at.
+#[cfg(feature = "assistant")]
+#[derive(Debug, Clone)]
+pub struct AssistantRowView {
+    pub utterance: String,
+    /// `done`/history `text` (the tool's result); falls back to the tool
+    /// name when the engine sent no prose.
+    pub sub: String,
+    /// The engine recorded this action as failed: the result line goes amber.
+    pub failed: bool,
+    pub action: crate::activities::assistant::RowAction,
+    /// Already converted to the local clock; `--:--` if it would not parse.
+    pub time: String,
+    /// Category glyph, resolved once when the row is built
+    /// ([`assistant_row_icon`]).
+    pub icon: IconId,
+}
+
+/// Step 5.5: the glyph one history category wears. The engine's log knows
+/// three categories (`files` from `find_file`, `screen` reserved, everything
+/// else `system`); an unknown future category falls back to the system grid
+/// rather than inventing meaning. Pure, so the mapping is unit-testable.
+#[cfg(feature = "assistant")]
+pub fn assistant_row_icon(category: &str) -> IconId {
+    match category {
+        "files" => IconId::File,
+        "screen" => IconId::Cast,
+        _ => IconId::GridAll,
+    }
 }
 
 #[derive(Debug, Clone)]
@@ -1264,6 +1327,29 @@ pub fn shelf_scroll(len: usize, scroll: f32) -> ShelfScroll {
     ShelfScroll {
         first_row,
         rows,
+        content_h,
+        max_scroll,
+        scroll,
+    }
+}
+
+/// Step 5.5: scroll state of the assistant card's recent-command list — the
+/// same fixed-stride rule as the shelf grid, but with rows of exactly
+/// `ASSIST_ITEM_H` and a viewport of two of them. Pure, so the clamp and
+/// the "two rows never scroll" rule are unit-testable.
+#[cfg(feature = "assistant")]
+pub fn assistant_scroll(rows: usize, scroll: f32) -> ShelfScroll {
+    let content_h = rows as f32 * design::ASSIST_ITEM_H;
+    let max_scroll = (content_h - design::ASSIST_ROWS_H).max(0.0);
+    let scroll = scroll.clamp(0.0, max_scroll);
+    let row_h = design::ASSIST_ITEM_H;
+    let first_row = (scroll / row_h).floor() as usize;
+    let offset = scroll - first_row as f32 * row_h;
+    let visible = ((design::ASSIST_ROWS_H + offset) / row_h).ceil() as usize + 1;
+    let visible = visible.min(rows.saturating_sub(first_row));
+    ShelfScroll {
+        first_row,
+        rows: visible,
         content_h,
         max_scroll,
         scroll,
@@ -2316,6 +2402,47 @@ mod tests {
         assert_eq!(view.content_h, 0.0);
         assert_eq!(view.max_scroll, 0.0);
         assert!(shelf_tiles(&[], &[], 0.0, &none).is_empty());
+    }
+
+    /// Step 5.5: the recent-command list scrolls only when "All history"
+    /// holds more rows than the two-row viewport, and the offset always
+    /// clamps back into it.
+    #[test]
+    #[cfg(feature = "assistant")]
+    fn assistant_rows_scroll_only_when_they_overflow_the_viewport() {
+        let none = assistant_scroll(0, 0.0);
+        assert_eq!(none.rows, 0);
+        assert_eq!(none.max_scroll, 0.0);
+        // Two rows at rest: exactly the viewport, nothing to scroll even
+        // when something asks for a huge offset.
+        let two = assistant_scroll(2, 99.0);
+        assert_eq!(two.max_scroll, 0.0);
+        assert_eq!(two.scroll, 0.0);
+        assert_eq!(two.rows, 2);
+        // Ten rows: the clamp stops at the last full view and the first row
+        // follows the offset.
+        let ten = assistant_scroll(10, 999.0);
+        assert_eq!(
+            ten.max_scroll,
+            10.0 * design::ASSIST_ITEM_H - design::ASSIST_ROWS_H
+        );
+        assert_eq!(ten.scroll, ten.max_scroll);
+        assert!(ten.first_row > 0);
+        assert_eq!(assistant_scroll(10, design::ASSIST_ITEM_H).first_row, 1);
+        assert_eq!(assistant_scroll(10, -5.0).scroll, 0.0);
+    }
+
+    /// Step 5.5: the row glyph follows the engine's category, and an
+    /// unknown future category falls back to the system grid instead of
+    /// guessing.
+    #[test]
+    #[cfg(feature = "assistant")]
+    fn assistant_row_icon_follows_the_engine_category() {
+        assert_eq!(assistant_row_icon("files"), IconId::File);
+        assert_eq!(assistant_row_icon("screen"), IconId::Cast);
+        assert_eq!(assistant_row_icon("system"), IconId::GridAll);
+        assert_eq!(assistant_row_icon(""), IconId::GridAll);
+        assert_eq!(assistant_row_icon("made-up"), IconId::GridAll);
     }
 
     fn clip_item(

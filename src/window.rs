@@ -608,6 +608,23 @@ struct Surface {
     /// that is doing nothing costs the pill nothing.
     #[cfg(feature = "assistant")]
     assistant_state: Option<assistant::EngineState>,
+    /// Step 5.5: the action-log id the engine declared undoable in its last
+    /// `done`. Only the row with this exact id offers `Undo`; everything
+    /// else offers `Again`. Cleared when a turn without an undo handle
+    /// finishes.
+    #[cfg(feature = "assistant")]
+    assistant_undo: Option<String>,
+    /// Step 5.5: the last `history` reply, newest first. Surface state (not
+    /// body state) so a card rebuild from `refresh` can never lose it.
+    #[cfg(feature = "assistant")]
+    assistant_history: Vec<assistant::HistoryItem>,
+    /// Step 5.5: the section is in "All history" mode (30 rows, scrollable)
+    /// instead of the two most recent. Reset every time the card opens.
+    #[cfg(feature = "assistant")]
+    assistant_history_all: bool,
+    /// Step 5.5: scroll offset of the rows viewport, in DIP.
+    #[cfg(feature = "assistant")]
+    assistant_history_scroll: f32,
     /// Step 5.3 (Option A): the typed field itself, held behind
     /// `assistant_input::TextInput` so a real `EDIT` control (option B) can
     /// replace it later without touching the hook or the card. The text
@@ -2233,6 +2250,29 @@ extern "system" fn wnd_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LP
                                     surface.arm_assistant_input();
                                     None
                                 }
+                                // Step 5.5: the mic and the two chips are
+                                // decoration with a reason — voice input and
+                                // screen search do not exist yet, and
+                                // `element_enabled` keeps them inert (the
+                                // tooltip is all they offer).
+                                #[cfg(feature = "assistant")]
+                                Element::AssistantMic | Element::AssistantChip(_) => None,
+                                // Step 5.5: widen the section to the log's
+                                // whole retention, or fold it back to the
+                                // two most recent commands.
+                                #[cfg(feature = "assistant")]
+                                Element::AssistantAllHistory => {
+                                    surface.toggle_assistant_history();
+                                    None
+                                }
+                                // Step 5.5: one row's own button — `Undo`
+                                // goes to the engine, `Again` re-sends the
+                                // sentence (see `assistant_row_action`).
+                                #[cfg(feature = "assistant")]
+                                Element::AssistantRowAction(index) => {
+                                    surface.assistant_row_action(index);
+                                    None
+                                }
                                 Element::TimerStop => {
                                     let now = Instant::now();
                                     surface.timer.stop();
@@ -2641,9 +2681,16 @@ extern "system" fn wnd_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LP
                 };
                 let mut over = false;
                 let mut changed = false;
+                let mut history = false;
                 for event in events {
                     match event {
-                        assistant::Event::Ready => crate::log::log("assistant: ready"),
+                        // Step 5.5: a connection that lands after the card
+                        // asked for its log answers here (the open-time
+                        // request went out with no connection to take it).
+                        assistant::Event::Ready => {
+                            crate::log::log("assistant: ready");
+                            surface.request_assistant_history();
+                        }
                         assistant::Event::State(state) => {
                             crate::log::log(&format!("assistant.state: {}", state.as_str()));
                             changed |= surface.assistant_state != Some(state);
@@ -2653,19 +2700,50 @@ extern "system" fn wnd_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LP
                         // Step 5.4: a finished turn is the green check, a
                         // failed one the amber "Failed" pill. The engine's
                         // next `state` replaces both.
-                        assistant::Event::Done { .. } => {
+                        assistant::Event::Done { undo, .. } => {
                             changed |=
                                 surface.assistant_state != Some(assistant::EngineState::Done);
                             surface.assistant_state = Some(assistant::EngineState::Done);
+                            // Step 5.5: the undo handle moves to the row
+                            // that just earned it (and off the one before),
+                            // and an open card re-reads the log so its own
+                            // new command appears at the top of Recent.
+                            surface.assistant_undo = undo;
+                            if surface
+                                .view
+                                .main
+                                .as_ref()
+                                .is_some_and(|view| view.kind == ActivityKind::Assistant)
+                            {
+                                surface.request_assistant_history();
+                            }
                         }
                         assistant::Event::Error { .. } => {
                             changed |=
                                 surface.assistant_state != Some(assistant::EngineState::Error);
                             surface.assistant_state = Some(assistant::EngineState::Error);
+                            // Step 5.5: a failed turn is logged in the action
+                            // log too (the amber result line), so an open
+                            // card re-reads it exactly as `Done` does.
+                            if surface
+                                .view
+                                .main
+                                .as_ref()
+                                .is_some_and(|view| view.kind == ActivityKind::Assistant)
+                            {
+                                surface.request_assistant_history();
+                            }
                         }
-                        assistant::Event::Choose { .. }
-                        | assistant::Event::Confirm { .. }
-                        | assistant::Event::History(_) => {}
+                        assistant::Event::Choose { .. } | assistant::Event::Confirm { .. } => {}
+                        // Step 5.5: the action log itself — stored on the
+                        // surface (a card rebuild must never lose it) and
+                        // pushed into an open card's rows immediately.
+                        assistant::Event::History(items) => {
+                            crate::log::log(&format!("assistant.history: {} items", items.len()));
+                            surface.assistant_history = items;
+                            surface.sync_assistant_history();
+                            history = true;
+                        }
                         // Nothing is left to write to: drop the connection so
                         // the next assistant rail click starts a fresh one.
                         assistant::Event::Disconnected => {
@@ -2689,6 +2767,8 @@ extern "system" fn wnd_proc(hwnd: HWND, message: u32, wparam: WPARAM, lparam: LP
                     let now = Instant::now();
                     surface.refresh(now);
                     surface.sync_tick_timer();
+                }
+                if changed || history {
                     unsafe {
                         let _ = PostMessageW(Some(hwnd), WM_PAINT, WPARAM(0), LPARAM(0));
                     }
@@ -3365,6 +3445,14 @@ impl Surface {
             assistant: None,
             #[cfg(feature = "assistant")]
             assistant_state: None,
+            #[cfg(feature = "assistant")]
+            assistant_undo: None,
+            #[cfg(feature = "assistant")]
+            assistant_history: Vec::new(),
+            #[cfg(feature = "assistant")]
+            assistant_history_all: false,
+            #[cfg(feature = "assistant")]
+            assistant_history_scroll: 0.0,
             #[cfg(feature = "assistant")]
             assistant_input: Box::new(assistant_input::BufferedInput::new()),
             #[cfg(feature = "assistant")]
@@ -4735,6 +4823,44 @@ impl Surface {
     /// the activity never changes underneath the user. The wheel only cycles
     /// activities while the card is closed.
     fn wheel(&mut self, delta: i32, x: f32, y: f32) -> bool {
+        // Step 5.5: the recent-command rows own the wheel while the pointer
+        // is over them and they overflow — "All history" scrolls one row
+        // per notch; the two rows at rest never move and bank no notches.
+        #[cfg(feature = "assistant")]
+        if self.flyout_open
+            && self.flyout.contains(x, y)
+            && self.view.main.as_ref().map(|view| view.kind) == Some(ActivityKind::Assistant)
+            && self.assistant_viewport().contains(x, y)
+        {
+            let max = match self.view.main.as_ref().map(|view| &view.flyout.body) {
+                Some(Body::Assistant(body)) => body.max_scroll,
+                _ => 0.0,
+            };
+            if max <= 0.0 {
+                self.wheel_accum = 0;
+                return false;
+            }
+            self.wheel_accum += delta;
+            let mut next = self.assistant_history_scroll;
+            while self.wheel_accum >= 120 {
+                self.wheel_accum -= 120;
+                next -= design::ASSIST_ITEM_H;
+            }
+            while self.wheel_accum <= -120 {
+                self.wheel_accum += 120;
+                next += design::ASSIST_ITEM_H;
+            }
+            let clamped = next.clamp(0.0, max);
+            if (clamped - self.assistant_history_scroll).abs() > f32::EPSILON {
+                self.assistant_history_scroll = clamped;
+                self.hide_tip();
+                self.sync_assistant_history();
+                return true;
+            }
+            // At an end: don't bank notches that would burst on release.
+            self.wheel_accum = 0;
+            return false;
+        }
         // v0.9 §4: an open output sheet owns the wheel — it scrolls its rows
         // (the flyout itself never grows, so long lists page instead).
         if self.sheet_open && self.flyout_open && self.flyout.contains(x, y) {
@@ -4954,6 +5080,14 @@ impl Surface {
             design::CLIP_SCROLL_W,
             list.h,
         )
+    }
+
+    /// Step 5.5: the assistant card's scrollable recent-command rows, in
+    /// window coordinates — the same derivation `render.rs` draws from, so
+    /// the wheel and the rows agree on where the viewport is.
+    #[cfg(feature = "assistant")]
+    fn assistant_viewport(&self) -> RectD {
+        design::assist_rows_rect(crate::view::content_rect(self.flyout))
     }
 
     /// Thumb geometry, matching the one `draw_clipboard_card` paints from the
@@ -5788,9 +5922,9 @@ impl Surface {
         }
     }
 
-    /// Step 5.3: the assistant card. The body is only the input row for now
-    /// (history and the chips land with Step 5.5) — built straight from the
-    /// field, so the row can never disagree with what is actually typed.
+    /// Step 5.3/5.5: the assistant card — built straight from the surface
+    /// (field + history + mode), so a rebuild from `refresh` can never
+    /// disagree with what is actually typed or what the engine sent.
     #[cfg(feature = "assistant")]
     fn show_assistant(&mut self) {
         let accent = design::RAIL_ASSISTANT;
@@ -5799,6 +5933,17 @@ impl Surface {
         let selection = self.assistant_input.selection();
         let armed = self.input_arming.is_armed();
         let caret_on = armed && self.input_caret_on;
+        // Step 5.5: the recent commands, clamped to the current mode's
+        // viewport, come straight from the stored history.
+        let rows = self.assistant_rows();
+        let scroll_view = crate::view::assistant_scroll(rows.len(), self.assistant_history_scroll);
+        self.assistant_history_scroll = scroll_view.scroll;
+        let (rows, scroll, max_scroll, all_mode) = (
+            rows,
+            scroll_view.scroll,
+            scroll_view.max_scroll,
+            self.assistant_history_all,
+        );
         // The pill follows the engine's state (rest / wave / green check),
         // so the open card and the resting pill always say the same thing.
         let pill = self.assistant_pill();
@@ -5823,9 +5968,142 @@ impl Surface {
                     selection,
                     caret_on,
                     armed,
+                    rows,
+                    scroll,
+                    max_scroll,
+                    all_mode,
                 }),
             },
         });
+    }
+
+    /// Step 5.5: the recent-command rows the body should show — the stored
+    /// history limited to the current mode (2 at rest, 30 in "All history"),
+    /// each with its action decided against the live undo handle.
+    #[cfg(feature = "assistant")]
+    fn assistant_rows(&self) -> Vec<crate::view::AssistantRowView> {
+        let limit = if self.assistant_history_all {
+            design::ASSIST_HISTORY_ALL as usize
+        } else {
+            design::ASSIST_HISTORY_RECENT as usize
+        };
+        self.assistant_history
+            .iter()
+            .take(limit)
+            .map(|item| crate::view::AssistantRowView {
+                utterance: item.utterance.clone(),
+                sub: if item.text.is_empty() {
+                    item.tool.clone()
+                } else {
+                    item.text.clone()
+                },
+                failed: item.status != "ok",
+                action: assistant::row_action(item, self.assistant_undo.as_deref()),
+                time: assistant::row_time(&item.time),
+                icon: crate::view::assistant_row_icon(&item.category),
+            })
+            .collect()
+    }
+
+    /// Step 5.5: ask the engine for the action log under the current mode.
+    /// Idempotent and cheap (one local line); a no-op with no connection —
+    /// the `Ready` handler asks again once the handshake lands.
+    #[cfg(feature = "assistant")]
+    fn request_assistant_history(&mut self) {
+        let Some(engine) = self.assistant.as_mut() else {
+            return;
+        };
+        let limit = if self.assistant_history_all {
+            design::ASSIST_HISTORY_ALL
+        } else {
+            design::ASSIST_HISTORY_RECENT
+        };
+        engine.send(assistant::Outbound::HistoryGet {
+            filter: "all".into(),
+            limit,
+        });
+    }
+
+    /// Step 5.5: fold the section back to the two most recent commands (or
+    /// widen it to the whole log), start the scroll over and re-ask the
+    /// engine for the matching slice.
+    #[cfg(feature = "assistant")]
+    fn toggle_assistant_history(&mut self) {
+        self.assistant_history_all = !self.assistant_history_all;
+        self.assistant_history_scroll = 0.0;
+        crate::log::log(if self.assistant_history_all {
+            "assistant.history: all"
+        } else {
+            "assistant.history: recent"
+        });
+        self.request_assistant_history();
+        self.sync_assistant_history();
+    }
+
+    /// Step 5.5: opening the card (or switching to it on the rail) starts
+    /// the section over — the two most recent commands, no scroll — so a
+    /// previous session's "All history" can never leak into a new card.
+    /// Runs on every open path; the body sync is a no-op when some other
+    /// activity still owns the card.
+    #[cfg(feature = "assistant")]
+    fn reset_assistant_section(&mut self) {
+        self.assistant_history_all = false;
+        self.assistant_history_scroll = 0.0;
+        self.sync_assistant_history();
+    }
+
+    /// Step 5.5: push the stored history into an open card's body without a
+    /// full re-resolve (wheel scroll, mode toggle).
+    #[cfg(feature = "assistant")]
+    fn sync_assistant_history(&mut self) {
+        let rows = self.assistant_rows();
+        let scroll_view = crate::view::assistant_scroll(rows.len(), self.assistant_history_scroll);
+        self.assistant_history_scroll = scroll_view.scroll;
+        let (scroll, max_scroll) = (scroll_view.scroll, scroll_view.max_scroll);
+        if let Some(view) = self.view.main.as_mut() {
+            if let Body::Assistant(body) = &mut view.flyout.body {
+                body.rows = rows;
+                body.scroll = scroll;
+                body.max_scroll = max_scroll;
+                body.all_mode = self.assistant_history_all;
+            }
+        }
+    }
+
+    /// Step 5.5: one click on a row's action pill. `Undo` goes to the engine
+    /// as the contract's `undo` line; `Again` re-sends that row's own
+    /// sentence as a normal submit. The connection may have died since the
+    /// list arrived — then nothing is sent and only the reason is logged
+    /// (never the sentence).
+    #[cfg(feature = "assistant")]
+    fn assistant_row_action(&mut self, index: usize) {
+        let Some(item) = self.assistant_history.get(index) else {
+            return; // stale hit for a row a rebuild has already dropped
+        };
+        let action = assistant::row_action(item, self.assistant_undo.as_deref());
+        let Some(engine) = self.assistant.as_mut() else {
+            crate::log::log("assistant: action waiting, no connection");
+            return;
+        };
+        match action {
+            assistant::RowAction::Undo => {
+                self.input_submit_seq = self.input_submit_seq.wrapping_add(1);
+                engine.send(assistant::Outbound::Undo {
+                    id: format!("u{}", self.input_submit_seq),
+                    action_id: item.id.clone(),
+                });
+                crate::log::log("assistant: undo");
+            }
+            assistant::RowAction::Again => {
+                self.input_submit_seq = self.input_submit_seq.wrapping_add(1);
+                engine.send(assistant::Outbound::Submit {
+                    id: format!("i{}", self.input_submit_seq),
+                    text: item.utterance.clone(),
+                    source: "typed".to_owned(),
+                });
+                crate::log::log("assistant: again");
+            }
+        }
     }
 
     /// Honest empty states for an activity pinned before it has live content.
@@ -6603,6 +6881,14 @@ impl Surface {
         if current == Some(kind) {
             return;
         }
+        // Step 5.5: switching onto the assistant starts its section over
+        // and asks for the log; the body rebuild lands with the content
+        // crossfade, reading the flags this just reset.
+        #[cfg(feature = "assistant")]
+        if kind == ActivityKind::Assistant {
+            self.reset_assistant_section();
+            self.request_assistant_history();
+        }
         self.cancel_batch();
         self.convert = None;
         self.convert_accepts.store(false, Ordering::Relaxed);
@@ -6775,6 +7061,18 @@ impl Surface {
                 | Element::ClipCopy(_)
                 | Element::ClipDelete(_)),
             ) => Some(element),
+            // Step 5.3/5.5: the assistant card's controls. The input row was
+            // written with its tip in 5.3 but never whitelisted here, so the
+            // pointer never showed it — this list is what both the tooltip
+            // and the UIA name walk through.
+            #[cfg(feature = "assistant")]
+            Some(
+                element @ (Element::AssistantInput
+                | Element::AssistantMic
+                | Element::AssistantChip(_)
+                | Element::AssistantAllHistory
+                | Element::AssistantRowAction(_)),
+            ) => Some(element),
             _ => None,
         };
         if hover.is_some() {
@@ -6818,6 +7116,46 @@ impl Surface {
                 "Ask your PC".to_string(),
                 Some("Type your request; Enter sends it".to_string()),
             )),
+            // Step 5.5: the two decorations explain why they do nothing,
+            // the toggle names the mode it switches to, and a row's button
+            // says which of the two rules it follows.
+            #[cfg(feature = "assistant")]
+            Element::AssistantMic => Some((
+                "Voice input isn't available yet".to_string(),
+                Some("Type your request instead".to_string()),
+            )),
+            #[cfg(feature = "assistant")]
+            Element::AssistantChip(0) => Some((
+                "Ask about screen isn't available yet".to_string(),
+                Some("Type what you want to know".to_string()),
+            )),
+            #[cfg(feature = "assistant")]
+            Element::AssistantChip(_) => Some((
+                "Circle to search isn't available yet".to_string(),
+                Some("Type what you want to find".to_string()),
+            )),
+            #[cfg(feature = "assistant")]
+            Element::AssistantAllHistory => Some((
+                if self.assistant_history_all {
+                    "Show the two most recent"
+                } else {
+                    "All history"
+                }
+                .to_string(),
+                None,
+            )),
+            #[cfg(feature = "assistant")]
+            Element::AssistantRowAction(index) => {
+                let item = self.assistant_history.get(index)?;
+                Some((
+                    match assistant::row_action(item, self.assistant_undo.as_deref()) {
+                        assistant::RowAction::Undo => "Undo",
+                        assistant::RowAction::Again => "Ask again",
+                    }
+                    .to_string(),
+                    None,
+                ))
+            }
             Element::ClipFilter(filter) => text(filter.label()),
             Element::ClipPause => Some((
                 if self.clip.as_ref().is_some_and(ClipboardRuntime::is_paused) {
@@ -7346,6 +7684,12 @@ impl Surface {
                         .map(|runtime| runtime.hold_available)
                         .unwrap_or(false)
             }
+            // Step 5.5: the mic and the two chips exist so the layout matches
+            // the design mock, but voice input and screen search do not exist
+            // yet — they take no press and are honestly disabled to UIA
+            // (the tooltip is all they offer).
+            #[cfg(feature = "assistant")]
+            Element::AssistantMic | Element::AssistantChip(_) => false,
             _ => true,
         }
     }
@@ -7738,6 +8082,14 @@ impl Surface {
         self.rail_from = None;
         self.rail_t = 1.0;
         self.rail_tween = None;
+        // Step 5.5: every card open starts the recent section over and asks
+        // for the log that matches it (a no-op until the pipe is up — the
+        // `Ready` handler asks again).
+        #[cfg(feature = "assistant")]
+        if kind == Some(ActivityKind::Assistant) {
+            self.reset_assistant_section();
+            self.request_assistant_history();
+        }
         self.reset_output_sheet();
         self.hide_tip();
         self.rail_focus = None;
