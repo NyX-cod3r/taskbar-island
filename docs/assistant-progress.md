@@ -296,4 +296,32 @@ being genuinely inert under a real click (same), DPI 100/150 % and light
 theme re-run, and `install-smoke.ps1` for this change (owed as the last step
 of 5.6).
 
-## 5.6 Verification (pending)
+## 5.6 Verification (done)
+
+- **`tools\tests\install-smoke.ps1` 10/10 PASS** on the freshly built
+  installer (`tools\build.ps1 -Mode Installer`, manifest gate green) - but
+  only after fixing the harness: Setup checks `releases/latest` before
+  copying files and GitHub now serves **v0.13.5**, newer than this repo's
+  0.13.4, so its own self-update (by design, v0.13.2+) downloaded the
+  published payload and installed *0.13.5 over this build* - the first run
+  passed 9/10 with `matches-target` failing (installed
+  `48cf6598…`= GitHub's 0.13.5, target `BEAB6041…` = the tree's default
+  build) and launch/windows/single quietly exercising the wrong binary.
+  The smoke now passes the documented `/NOUPDATE` switch (update check
+  only; the ~198 MB engine fetch stays on the tested path), after which
+  **every check passes and the installed, running copy is this tree's
+  build byte-for-byte**. The self-update path itself was live-verified by
+  the broken run (manifest read, payload fetched and SHA-256-gated,
+  version compare, swap) - owned by main, untouched here.
+- **Idle CPU/RAM (release, this PC, 6 s settle then 10 s sample)**:
+  default build (installed copy) **62 ms / 10 s**, WS 83 MB, private
+  56 MB; feature build **31 ms / 10 s**, WS 79.6 MB, private 55.5 MB.
+  Both are event-driven noise (shell events in the window), no steady
+  tick - a stuck 80 ms timer would read ~125 ms / 10 s.
+- **Flakes**: one `STATUS_ACCESS_VIOLATION` at process exit on a
+  `cargo test --features assistant` run (the known AGENTS.md flake);
+  immediate rerun green, all 399 tests.
+- **Not run here**: `ui-smoke.ps1` re-run (5.5 changed no geometry -
+  `anchor.rs` untouched, card 400x192 pinned by tests), the DPI 100/150 %
+  + light-theme matrix, a live UIA dump of the new elements, and a
+  60-minute soak on the assistant build.

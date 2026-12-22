@@ -192,9 +192,12 @@ Proposed AGENTS.md clarifications also go here (never edit AGENTS.md directly).
   from the hit map and `tip_text` and are unit-covered, but no Inspect
   session has read the mic/chips as disabled or the rows as buttons — owed
   with 5.6 if the owner wants the evidence.
-- **`install-smoke.ps1` for the 5.5 change** (5.6): the last step before the
-  report, per AGENTS.md (needs network; it also restores the installed
-  default copy).
+- **`install-smoke.ps1` for the 5.5 change** (5.6): **done** — 10/10 after
+  the `/NOUPDATE` fix (GitHub serves 0.13.5 > the bundled 0.13.4, so
+  Setup's self-update was installing the published payload over the build
+  under test; the harness now pins the check to this tree). Note for the
+  owner: the local main checkout is still 0.13.4 while `releases/latest`
+  serves 0.13.5 — the release came from somewhere ahead of this repo.
 - **Rail before/after screenshots + idle CPU/RAM both builds** (5.1/5.4):
   **done** — `target\soak\assistant-5.4\before` vs `after` (6 buttons in the
   after set, card geometry byte-identical), default 0 ms/10 s + 80.5 MB WS,
