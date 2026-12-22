@@ -16,12 +16,9 @@ Keep a Changelog.
 
 ### Added
 
-- **An arrow now sits between the two marks in the Open button.** The chip
-  reads handset → Phone Link mark (`IconId::Arrow`, a shaft plus chevron head
-  at the same 2.0 stroke and round caps as the handset). The row is three
-  glyphs wide, so the button grew from 64 to 88 DIP
-  (`CALL_OPEN_W = pad×2 + icon×3 + gap×2`); the idle box's button follows, and
-  the chip still fits the box row with room to spare.
+- The Open button on the Call card now shows an arrow between the phone and
+  Phone Link marks, so it reads as "open with Phone Link". The button is a
+  little wider to fit all three marks, and it still fits neatly in its box row.
 
 ## 0.13.3 (2026-12-16)
 
