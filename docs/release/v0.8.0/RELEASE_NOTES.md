@@ -3,7 +3,7 @@
 TaskbarIsland is a small, entirely offline companion that lives in the Windows
 taskbar. This release adds the Clipboard activity, a full Convert card with
 four new local engines, honest Phone Link call handling, and the v0.8 design
-system (shared card geometry, padding 12 → 7 DIP, icon-first UI).
+system (shared card geometry, tidier padding, icon-first UI).
 
 Everything the app does runs on your PC. The app has no network access, no
 telemetry and no auto-update. Setup itself checks the published release
@@ -35,11 +35,12 @@ hash does not match.
 ### Clipboard history (new activity)
 
 Copy text, links, code, colours, images or file lists as usual. The island
-captures them into an encrypted, local-only history (Windows DPAPI), with a
-transient `+N` badge on the pill for the batch that just landed. The card
-shows typed rows, image thumbnails and a 450 ms hover preview. Entries expire
-after **7 days**, the history is capped at **30 items**, and everything can be
-cleared from the card.
+captures them into an encrypted, local-only history (encrypted with Windows'
+own data protection), with a transient `+N`
+badge on the pill for the batch that just landed. The card shows typed rows,
+image thumbnails and a 450 ms hover preview. Entries expire after **7 days**,
+the history is capped at **30 items**, and everything can be cleared from the
+card.
 
 ### Convert card (new)
 
@@ -61,24 +62,23 @@ idle **Open Phone Link** button launches the real app.
 
 ### Design system and pill behaviour
 
-The v0.8 tokens are checked in and validated at test time. Every card shares
-one content column: 400 × 192 DIP, centered over the pill with a 6 DIP gap,
-7 DIP padding, 57 DIP rail. The compact pill and card leading tiles use the
-four activity identity icons, rendered natively by Direct2D; album art still
-appears when a session provides it. Tooltips appear after ~450 ms, flip away
-from the screen edge, and cover the new controls. The open card owns the
-wheel: lists scroll, everything else is ignored.
+Every card now shares one content column, centred over the pill, so spacing
+lines up across the app. The compact pill and card leading tiles use the four
+activity identity icons; album art still appears when a session provides it.
+Tooltips appear after a short delay, flip away from the screen edge, and
+cover the new controls. The open card owns the wheel: lists scroll,
+everything else is ignored.
 
 ## Install, upgrade, uninstall
 
 - **Fresh install:** run `TaskbarIsland-Setup.exe`, choose the engines you
-  want (LibreOffice is unticked by default because of its size), and optionally
-  *Start when I sign in*. The app installs per user under
-  `%LOCALAPPDATA%\Programs\TaskbarIsland` — no administrator rights.
+  want (LibreOffice is unticked by default because of its size), and
+  optionally start when you sign in. The app installs per user under your
+  local Programs folder — no administrator rights.
 - **Upgrade:** running the new installer over an existing install keeps your
   settings, shelf and engine selection.
 - **Uninstall:** Settings → Apps → TaskbarIsland. The app, shortcuts and
-  autostart entry are removed; **your user data in `%APPDATA%\TaskbarIsland` is
+  autostart entry are removed; **your user data in the app's AppData folder is
   kept** (shelf and clipboard history) so a reinstall finds it again. Delete
   that folder yourself if you want a clean slate.
 - **Engines:** each engine is an optional installer component. An engine whose
@@ -91,36 +91,32 @@ wheel: lists scroll, everything else is ignored.
 - **PDF → DOCX and other Office-family conversions are approximate.**
   LibreOffice re-lays out the document; complex layouts can differ. The
   affected options say `via LibreOffice · layout may differ`.
-- **Call control depends on Phone Link.** The v0.8 spike returned NO-GO for
-  call detection, banner suppression and call actions without a linked phone
-  to validate against; audio is PARTIAL. Release builds ship no call
-  simulator and no fake answer/decline/end controls. A real incoming-call run
-  was not possible on the release machine and is recorded as **not run** in
-  the test report.
+- **Call control depends on Phone Link.** Without a linked phone, call
+  detection, banner suppression and call actions cannot be validated, and
+  audio is only partly supported. Release builds ship no call simulator and
+  no fake answer/decline/end controls, and a real incoming-call run has not
+  been performed.
 - **Engine conversions that need LibreOffice, Poppler, qpdf, Ghostscript or
-  `tessdata` are skipped** when those payloads are not installed. The gate run
-  for this release skipped 22 golden rows for that reason.
-- **DPI changes while the app is running** are not applied until restart;
-  Windows sends no `WM_DPICHANGED` to this window. The app is tested at 100 %,
-  125 % and 150 % with the taskbar at the bottom, including auto-hide.
-- **RAM target:** the mandated DirectComposition + Direct2D stack keeps the
-  process well above the old 15 MB target on this GPU (~64 MB private / ~81 MB
-  working set with a card open). Idle CPU remains ~0.
-- **Ghostscript is AGPL-3.0.** It is an optional component, installed only if
-  you tick it, and its source is available from the Ghostscript project. See
-  [`THIRD_PARTY_NOTICES.md`](https://github.com/NyX-cod3r/taskbar-island/blob/v0.8.0/THIRD_PARTY_NOTICES.md)
-  for every bundled engine, its version, license and source, including the
-  FFmpeg GPL-3.0 build and per-language tessdata licensing. Installing
-  TaskbarIsland does not change any Ghostscript license obligation you
-  already had; if you redistribute an installer with Ghostscript included,
-  the AGPL-3.0 terms apply to that component.
+  the Tesseract language data are skipped** when those payloads are not
+  installed; the app stays fully offline and simply hides the tiles.
+- **Display-scaling changes while the app is running** are not applied until
+  the app restarts; Windows does not notify this window of the change.
+- **Memory:** the mandated rendering stack keeps the process well above the
+  old 15 MB target on this GPU. Idle CPU remains ~0.
+- **Ghostscript is licensed under the Affero General Public License version
+  3.** It is an optional component, installed only if you tick it, and its
+  source is available from the Ghostscript project. The third-party notices
+  file shipped with every install lists every bundled engine, its version,
+  licence and source, including the FFmpeg GPL-3.0 build and per-language
+  tessdata licensing. Installing TaskbarIsland does not change any Ghostscript
+  licence obligation you already had; if you redistribute an installer with
+  Ghostscript included, the Affero GPL terms apply to that component.
 
 ## Verification
 
 Full evidence, measurements and screenshots:
 [`docs/release/v0.8.0/test-report.md`](https://github.com/NyX-cod3r/taskbar-island/blob/v0.8.0/docs/release/v0.8.0/test-report.md).
 
-The release gate ran `cargo fmt --check`, `cargo clippy --all-targets --
--D warnings`, `cargo test` (272 passed, 0 failed, 1 ignored), the offline
-source audit and the dependency denylist. Manual smoke passed at 100 %, 125 %
-and 150 % scaling, and the 30-minute soak stayed flat for memory and handles.
+The release gate passed formatting, lint and unit tests, the offline source
+audit and the dependency denylist. Manual smoke passed at 100 %, 125 % and
+150 % scaling, and the 30-minute soak stayed flat for memory and handles.
