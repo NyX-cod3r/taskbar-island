@@ -24,23 +24,16 @@ Keep a Changelog.
 
 ### Fixed
 
-- **The Open button shows the real Phone Link mark instead of an arrow-like
-  glyph.** `IconId::PhoneLink` used to be a phone outline with a scaled Feather
-  `link` inside it, which read as `->` at 17.6 DIP. It is now the app's own
-  icon from the installed package
-  (`Microsoft.YourPhone_…\Assets\AppTiles\AppIcon.svg`): the landscape screen
-  with the portrait phone in front of it, breaking through the screen's bottom
-  edge. The screen's outline is broken where the phone crosses it, so the phone
-  reads as the front object; the mark stays a single-colour stroke because the
-  button draws one flat ink.
-- **The call card can no longer show a window title as the caller.** The card
-  read *Non Client Input Sink Window* during a real call: that name is the
-  `Pane` node Windows puts at the top of every Phone Link window
-  (`class=InputNonClientPointerSource`), and the caller picker only skipped
-  `Window` nodes, so the first pane won. Sources A/B/D (`caller_of`) and source
-  C (`caller_in_window`) now accept only `Text` / `Edit` / `ListItem` nodes and
-  additionally reject any name that ends in `Window`, so chrome can never reach
-  the card title or the pill.
+- The Open button on the Call card now shows the official Phone Link mark
+  instead of a link glyph that read like an arrow. The mark is drawn as a
+  single-colour outline — the landscape screen with the phone standing in
+  front of it — so it stays clear at button size.
+- The Call card can no longer show a window title as the caller. During a
+  call the title could read *Non Client Input Sink Window*, a name taken from
+  the Phone Link window's own chrome, because the first suitable text node
+  was accepted. The caller name is now read only from actual text elements and
+  window titles are rejected, so the card and the pill always show the real
+  caller.
 
 ## 0.13.2 (2026-12-15)
 
