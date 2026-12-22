@@ -112,8 +112,14 @@ if (Test-Path -LiteralPath $enginesRoot) {
 # /COMPONENTS= keeps the engine fetch on the tested path: Setup downloads,
 # verifies and extracts every ticked engine before copying files
 # (installer\engines.iss), so this step needs network access.
+# /NOUPDATE keeps the check honest: without it Setup fetches
+# releases/latest and, whenever GitHub serves a version newer than the one
+# bundled here, installs THAT payload over this build - the byte-match
+# below would then compare the local target against somebody else's
+# release (observed 2026-12-22: bundled 0.13.4 vs published 0.13.5). The
+# smoke verifies the build in this tree, never the network's latest.
 $proc = Start-Process -FilePath $SetupPath `
-    -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/COMPONENTS=core,ffmpeg,pandoc,tesseract', "/LOG=$setupLog" `
+    -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART', '/NOUPDATE', '/COMPONENTS=core,ffmpeg,pandoc,tesseract', "/LOG=$setupLog" `
     -Wait -PassThru -WindowStyle Hidden
 Check 'install' ($proc.ExitCode -eq 0) "setup exit $($proc.ExitCode); log $setupLog"
 Check 'exe' (Test-Path -LiteralPath $installedExe) $installedExe
