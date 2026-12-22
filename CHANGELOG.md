@@ -72,46 +72,30 @@ Keep a Changelog.
 
 ### Changed
 
-- **The island always embeds into the taskbar (owner).** The v0.13.1 report: with
-  TranslucentTB running the pill did not embed — that is the §4 coexistence fallback
-  working exactly as designed, and the owner's answer was *"keep it always no need of
-  options at all"*. `create_pill_window`, `guard_pill` and `rebuild_pill` now embed
-  unconditionally, so a running TranslucentTB no longer moves the pill out of the bar.
-  The one-shot `EMBED_REFUSED` latch stays as a pure failure path: a genuine
-  `SetParent`/`SetWindowPos` refusal keeps the pill separate until the next
-  `TaskbarCreated` rather than retrying `SetParent` every 2 s against a bar that will not
-  have us, and it is now the only thing that can still produce the separate pill.
-  `src/anchor.rs` is byte-identical to v0.12.0 — no taskbar geometry changed. Evidence
-  and the crash watch-list: `docs/compat.md`.
-- **The no-call card's two rows are pinned to the ends of the content column (owner).**
-  The `No active call` header sits flush with the top of the 176 DIP content column and
-  its box flush with the bottom, so the leftover opens as **one gap in the middle**
-  (80 DIP at the reference size) instead of empty bands above and below both rows — the
-  owner's *"leave the space in middle instead, so align the item again"*. The layout is
-  the pure `design::call_idle_row_tops`, covered by
-  `call_idle_rows_pin_to_the_column_ends`; only the `None` state moves, live / incoming /
-  dialing / ended keep their three-row layout.
-- **The Open Phone Link button is icon-only (owner).** The huge `Open <app>` text label
-  is gone: the green chip now carries two glyphs, the handset and the new Phone Link
-  mark (`IconId::PhoneLink` — the phone outline with the chain link inside its screen),
-  and shrank from 105.6/111.2 DIP to 64 DIP wide (`design::CALL_OPEN_W`). Same tinted
-  fill, hover lift, press darken, `Element::CallOpen` hit rect and the
-  `Open Phone Link` tooltip — only the face changed; both the idle card's box and the
-  `None`/`Ended` box use it.
+- The island now always embeds itself in the taskbar. With TranslucentTB
+  running the pill used to be pushed out of the bar; it now stays embedded.
+  A separate pill can still appear, but only when Windows genuinely refuses
+  the embed, and it re-attaches the next time the taskbar is recreated. No
+  taskbar geometry changed.
+- The no-call card's two rows are pinned to the ends of its content column:
+  the "No active call" header sits flush with the top and its box flush with
+  the bottom, so the leftover space opens as one gap in the middle instead of
+  empty bands above and below both rows. Only the no-call state moves — live,
+  incoming, dialing and ended calls keep their layout.
+- The Open Phone Link button is icon-only. The long text label that spelled
+  out the app's name is replaced by two glyphs — the handset and the Phone
+  Link mark — in a much
+  smaller green chip. The colour, hover and press feedback, click area and the
+  "Open Phone Link" tooltip are unchanged, and both the no-call box and the
+  ended-call box use it.
 
 ### Removed
 
-- **`Taskbar mode` and safe mode (design section 4),** gone with the always-embed
-  decision: the tray submenu (Auto / Always embedded / Always separate), the `TaskbarMode`
-  enum and its `taskbarMode` key in `settings.json`, `WM_APP_PILL_MODE` (`WM_APP + 57`),
-  `taskbar_mode()` / `embed_allowed()` / `apply_taskbar_mode()` / `note_safe_mode()`, the
-  safe-mode balloon, and **`src/coexist.rs` in full** — the ToolHelp launch scan, the
-  Explorer module snapshot, the WMI `__InstanceCreationEvent` watcher and the
-  `WM_APP_TOOL_DETECTED` arm. `main` no longer calls `CoInitializeSecurity` (it existed
-  for that watcher; `CoInitializeEx(STA)` stays, `anchor::scan_initial` needs UIA), and
-  the `Win32_System_Diagnostics_ToolHelp` / `Win32_System_Wmi` windows-rs features are
-  dropped with it. A `settings.json` written by ≤0.13.0 still loads: the loader ignores
-  unknown keys, so a stale `taskbarMode` is simply never read.
+- The "Taskbar mode" menu and safe mode are gone: the pill embeds into the
+  taskbar on every machine, and the coexistence detection that used to pull it
+  out under apps like TranslucentTB was removed with it. A settings file from
+  an earlier version still loads — the stale taskbar-mode key is simply
+  ignored.
 
 ## 0.13.0 (2026-12-03)
 
