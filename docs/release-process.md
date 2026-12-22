@@ -61,6 +61,29 @@ components of this one setup, fetched from the pinned `engines-v1` release
 - Update the status log in `AGENTS.md`.
 - Get the change reviewed, then merge the feature branch.
 
+### Style
+
+Release notes read as neutral product documentation, not a work diary.
+
+- Third person throughout: "the island", "the Call card", "the installer".
+  No first person and no attribution of a change to a person — also no record
+  of how or why a change was requested, and no history of attempts that were
+  tried and discarded. (Instructions addressed to the reader, such as install
+  steps, may use "you".)
+- Facts only, preserved exactly; never invent one. One bullet = one change,
+  verb-led, user benefit first, one or two sentences.
+- No internal identifiers — constants, functions, types, paths, test names —
+  unless the user types or sees them (command-line flags, setting names,
+  file names).
+- No layout-unit, opacity, easing or colour-code values: write "larger",
+  "smoother", "easier to read". Keep only numbers the user meets in the
+  product (for example, "keeps the last 30 items").
+- Headings, in this order only: `### Added`, `### Improved`, `### Fixed`,
+  `### Changed`, `### Removed`. Three to ten bullets per release; polish of
+  an existing thing belongs under Improved.
+- User-visible installer and engine behaviour stays; build, CI, test-count
+  and verification detail does not. Offline and no-telemetry promises stay.
+
 ## 4. Tag
 
 ```powershell
