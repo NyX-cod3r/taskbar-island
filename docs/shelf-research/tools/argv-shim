@@ -1,0 +1,66 @@
+# argv-shim - Command Line Logger and Passthrough
+
+The argv-shim is a Rust executable that:
+1. Writes one JSON line to a log file with: timestamp, shim name, full argv, working directory, selected environment variables, parent process, exit code
+2. Then starts the real engine with the same arguments, passing through stdin, stdout, stderr and the exit code
+
+## Purpose
+
+Used for reverse engineering the reference project by capturing the exact command lines generated when options are selected in the UI. The shim is placed at the engine name (e.g., `ffmpeg.exe`) so the reference app unknowingly uses the shim instead of the real engine.
+
+## Build Instructions
+
+```bash
+# From the taskbar-island/tools directory
+cargo build --release
+# The output will be at target/release/argv-shim
+```
+
+## Deployment
+
+1. Build the shim in release mode
+2. Rename the executable to the engine name you want to intercept:
+   - `ffmpeg.exe` → intercepts FFmpeg calls
+   - `ffprobe.exe` → intercepts FFprobe calls
+   - `pandoc.exe` → intercepts Pandoc calls
+   - `tesseract.exe` → intercepts Tesseract calls
+3. Place the renamed shim where the reference app looks for the engine
+4. Keep the real engine next to it with a different name (or in the same folder)
+
+## Intercepting Method
+
+### Method A: Shim substitution (used when no absolute path/hash check)
+- Build `ffmpeg.exe` as the shim
+- Place it in the folder where the reference app looks for FFmpeg
+- Rename the real FFmpeg to `ffmpeg_real.exe` in the same folder
+- The reference app will call `ffmpeg.exe` (the shim) which then runs `ffmpeg_real.exe`
+
+### Method B: ETW/Process Monitor (used when shim substitution doesn't work due to absolute paths or hash checks)
+- Use Windows Process Monitor to log all process creation events
+- Filter for the engine executable names
+- Capture the command lines without needing shim substitution
+
+## Shim Source (Rust)
+
+The shim uses `std::process::Command` with `CREATE_NO_WINDOW` flag and captures:
+- Full argv array (not joined into a string)
+- Working directory of the process
+- Environment variables: PATH, TEMP, TMP, and engine-specific vars
+- Parent process ID
+- Exit code of the real engine
+- Bounded stdout/stderr capture (256 KB cap)
+
+## JSON Log Format
+
+Each log line is a single JSON object written to a file:
+```json
+{"timestamp":"2026-11-22T15:00:00Z","shim":"ffmpeg.exe","argv":["ffmpeg","-i","input.mp4"],"cwd":"C:\\path\\to\\workdir","env":{"PATH":"...","TEMP":"..."},"exit_code":0}
+```
+
+Fields:
+- `timestamp`: ISO 8601 UTC timestamp
+- `shim`: the executable name as seen by the reference app
+- `argv`: array of strings (the full command line tokens)
+- `cwd`: working directory for the process
+- `env`: selected environment variables (not all, just relevant ones)
+- `exit_code`: exit code of the real engine

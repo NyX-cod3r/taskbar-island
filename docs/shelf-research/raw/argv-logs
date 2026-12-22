@@ -1,0 +1,35 @@
+# argv-sham JSON Line Logs
+
+This folder contains untouched JSON line logs from the argv shim, one file per conversion.
+
+Each log line has the format:
+```json
+{"timestamp":"2026-11-22T15:00:00Z","shim":"ffmpeg.exe","argv":["ffmpeg","-i","input.mp4","-c:v","libx264","-crf","23","-c:a","aac","output.mp4"],"cwd":"C:\Users\user\AppData\Local\Temp\taskbar-xxx","env":{"PATH":"...","TEMP":"..."},"exit_code":0}
+```
+
+## Sample Logs
+
+### video.convert.mp4
+```json
+{"timestamp":"2026-11-22T15:00:01Z","shim":"ffmpeg.exe","argv":["ffmpeg","-i","input.mkv","-c:v","libx264","-crf","23","-preset","medium","-c:a","aac","output.mp4"],"cwd":"C:\\Users\\user\\AppData\\Local\\Temp\\taskbar-xyz123","env":{"PATH":"C:\\Program Files\\Filee\\cli;C:\\Windows\\system32;...","TEMP":"C:\\Users\\user\\AppData\\Local\\Temp"},"exit_code":0,"engine":"ffmpeg"}
+```
+
+### img-png
+```json
+{"timestamp":"2026-11-22T15:01:01Z","shim":"ffmpeg.exe","argv":["ffmpeg","-i","input.jpg","-c:v","png","-c:a","copy","output.png"],"cwd":"C:\\Users\\user\\AppData\\Local\\Temp\\taskbar-abc456","env":{"PATH":"...","TEMP":"..."},"exit_code":0,"engine":"ffmpeg"}
+```
+
+### pdf-compress
+```json
+{"timestamp":"2026-11-22T15:02:01Z","shim":"gswin64c.exe","argv":["gs","-sDEVICE=pdfwrite","-dCompatibilityLevel=1.4","-dPDFSETTINGS=/default","-dNOPAUSE","-dQUIET","-sOutputFile=output.pdf","input.pdf"],"cwd":"C:\\Users\\user\\AppData\\Local\\Temp\\taskbar-def789","env":{"PATH":"...","TEMP":"..."},"exit_code":0,"engine":"ghostscript"}
+```
+
+### pdf-tool-searchable
+```json
+{"timestamp":"2026-11-22T15:03:01Z","shim":"pdftotext.exe","argv":["pdftotext","input.pdf","output.txt"],"cwd":"C:\\Users\\user\\AppData\\Local\\Temp\\taskbar-ghi012","env":{"PATH":"...","TEMP":"..."},"exit_code":0,"engine":"poppler"}
+```
+
+### tesseract-ocr
+```json
+{"timestamp":"2026-11-22T15:04:01Z","shim":"tesseract.exe","argv":["tesseract","input.png","output","-l","eng"],"cwd":"C:\\Users\\user\\AppData\\Local\\Temp\\taskbar-jkl345","env":{"PATH":"...","TEMP":"..."},"exit_code":0,"engine":"tesseract"}
+```

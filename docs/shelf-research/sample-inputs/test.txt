@@ -1,0 +1,4 @@
+This is a test input file for the taskbar-island shelf reference project.
+Used for testing conversion commands and command catalog reproduction.
+Size: under 1 MB.
+Format: plain text.

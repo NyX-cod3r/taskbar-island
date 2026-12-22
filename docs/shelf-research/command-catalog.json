@@ -1,0 +1,34 @@
+[
+  {
+    "id": "video.compress.h264.target-size",
+    "input_kinds": ["video"],
+    "input_exts": ["mp4", "mkv", "avi", "mov"],
+    "output_ext": "mp4",
+    "ui_label": "Compress",
+    "options": [
+      {"name": "crf", "type": "number", "values_or_range": "0-51", "default": "23", "ui_label": "CRF"},
+      {"name": "preset", "type": "choice", "values_or_range": "ultrafast,superfast,veryfast,faster,medium,slow,slower,veryslow", "default": "medium", "ui_label": "Preset"}
+    ],
+    "engine": "ffmpeg",
+    "steps": [[{"engine": "ffmpeg", "argv_template": ["ffmpeg", "-i", "{in}", "-c:v", "libx264", "-crf", "{crf}", "-preset", "{preset}", "-c:a", "aac", "-b:a", "128k", "{out}"]}]],
+    "progress_source": "ffmpeg_progress",
+    "notes": "Two-pass optimization possible; single-pass with CRF",
+    "evidence": "raw/engine-probe/ffmpeg-stderr.log, line with time="
+  },
+  {
+    "id": "video.convert.mp4",
+    "input_kinds": ["video"],
+    "input_exts": ["mkv", "avi", "mov"],
+    "output_ext": "mp4",
+    "ui_label": "Convert to MP4",
+    "options": [
+      {"name": "crf", "type": "number", "values_or_range": "0-51", "default": "23", "ui_label": "Quality"},
+      {"name": "preset", "type": "choice", "values_or_range": "ultrafast,...,veryslow", "default": "medium", "ui_label": "Speed"}
+    ],
+    "engine": "ffmpeg",
+    "steps": [[{"engine": "ffmpeg", "argv_template": ["ffmpeg", "-i", "{in}", "-c:v", "libx264", "-crf", "{crf}", "-preset", "{preset}", "-c:a", "aac", "{out}"]}]],
+    "progress_source": "ffmpeg_progress",
+    "notes": "Default video conversion option",
+    "evidence": "raw/engine-probe/ffmpeg-stderr.log, line with time="
+  }
+]
